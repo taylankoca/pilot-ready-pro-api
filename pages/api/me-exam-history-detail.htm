@@ -34,18 +34,38 @@ function onStart()
         return Response::json(['error' => 'Not found.', 'code' => 'not_found'], 404);
     }
 
-    $questions = is_array($attempt->questions) ? $attempt->questions : [];
+    $rawQuestions = is_array($attempt->questions) ? $attempt->questions : [];
     $finished = (bool) $attempt->finished_at;
 
-    if (!$finished) {
-        $questions = array_map(function ($row) {
-            if (!is_array($row)) {
-                return $row;
+    $pool = [];
+    if ($attempt->exam) {
+        $pool = $this->extractQuestions((array) $attempt->exam->data);
+    }
+
+    $questions = [];
+    foreach ($rawQuestions as $row) {
+        if (!is_array($row)) {
+            $questions[] = $row;
+            continue;
+        }
+
+        $out = $row;
+
+        if ($finished) {
+            if (isset($out['correct_answer']) && is_string($out['correct_answer'])) {
+                $out['correct_answer'] = strtoupper($out['correct_answer']);
             }
-            $copy = $row;
-            unset($copy['correct_answer'], $copy['correct'], $copy['answer']);
-            return $copy;
-        }, $questions);
+            $src = (int) array_get($out, 'source_question_no', 0);
+            if ($src >= 1 && isset($pool[$src - 1]) && is_array($pool[$src - 1])) {
+                $out['question'] = $this->questionPayloadForDisplay($pool[$src - 1]);
+            } else {
+                $out['question'] = null;
+            }
+        } else {
+            unset($out['correct_answer'], $out['correct'], $out['answer']);
+        }
+
+        $questions[] = $out;
     }
 
     return Response::json([
@@ -62,6 +82,35 @@ function onStart()
         'passed' => $attempt->passed !== null ? (bool) $attempt->passed : null,
         'questions' => $questions,
     ]);
+}
+
+function extractQuestions($data)
+{
+    if (isset($data['questions']) && is_array($data['questions'])) {
+        return $data['questions'];
+    }
+
+    if (is_array($data) && $data !== [] && array_values($data) === $data) {
+        return $data;
+    }
+
+    return [];
+}
+
+function questionPayloadForDisplay($question)
+{
+    if (!is_array($question)) {
+        return $question;
+    }
+
+    $q = $question;
+    foreach (['correct_answer', 'correct', 'answer'] as $key) {
+        if (isset($q[$key]) && is_string($q[$key])) {
+            $q[$key] = strtoupper($q[$key]);
+        }
+    }
+
+    return $q;
 }
 
 function authenticateRequestUser()
