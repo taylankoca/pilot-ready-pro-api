@@ -52,6 +52,10 @@ function onStart()
         return Response::json(['error' => 'Attempt not found.', 'code' => 'attempt_not_found'], 404);
     }
 
+    if ($attempt->finished_at) {
+        return Response::json(['error' => 'Attempt already finished.', 'code' => 'already_finished'], 422);
+    }
+
     $questions = is_array($attempt->questions) ? $attempt->questions : $this->extractQuestions((array) $exam->data);
     $results = [];
     $correctCount = 0;

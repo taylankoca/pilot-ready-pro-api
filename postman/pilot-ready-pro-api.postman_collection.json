@@ -126,6 +126,27 @@
       }
     },
     {
+      "name": "Start Exam",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"question_count\": 20\n}"
+        },
+        "url": "{{baseUrl}}/exams/{{examId}}/start"
+      }
+    },
+    {
       "name": "Finish Exam",
       "request": {
         "method": "POST",
@@ -141,9 +162,22 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"started_at\": \"2026-04-15T09:00:00Z\",\n  \"answers\": {\n    \"1\": \"A\",\n    \"2\": \"B\"\n  }\n}"
+          "raw": "{\n  \"attempt_id\": {{attemptId}},\n  \"answers\": {\n    \"1\": \"A\",\n    \"2\": \"B\"\n  }\n}"
         },
         "url": "{{baseUrl}}/exams/{{examId}}/finish"
+      }
+    },
+    {
+      "name": "Exam Attempt Detail",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/me/exam-history/{{attemptId}}"
       }
     },
     {
@@ -187,6 +221,10 @@
     },
     {
       "key": "examId",
+      "value": "1"
+    },
+    {
+      "key": "attemptId",
       "value": "1"
     }
   ]

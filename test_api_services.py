@@ -180,6 +180,16 @@ def main() -> int:
         print_result("POST /exams/{exam_id}/finish", finish)
         expect_status("POST /exams/{exam_id}/finish", finish, {200, 404, 422})
 
+        if finish["status"] == 200:
+            detail = make_request(
+                method="GET",
+                url=f"{base}/me/exam-history/{int(attempt_id)}",
+                timeout=args.timeout,
+                token=token,
+            )
+            print_result("GET /me/exam-history/{attempt_id}", detail)
+            expect_status("GET /me/exam-history/{attempt_id}", detail, {200})
+
     # 6) Change password (optional)
     if not args.skip_password_change and args.new_password:
         change_password = make_request(

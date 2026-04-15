@@ -1,0 +1,164 @@
+title = "API Exam Attempt Detail"
+url = "/api/v1/me/exam-history/:attempt_id"
+layout = "default"
+==
+<?php
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Request;
+use Illuminate\Support\Facades\Response;
+use Livstag\PilotReadyApi\Models\Attempt;
+
+function onStart()
+{
+    if (Request::method() !== 'GET') {
+        return Response::json(['error' => 'Method not allowed', 'code' => 'method_not_allowed'], 405);
+    }
+
+    $auth = $this->authenticateRequestUser();
+    if (!$auth['ok']) {
+        return Response::json($auth['body'], 401);
+    }
+
+    $attemptId = (int) $this->param('attempt_id');
+    if ($attemptId < 1) {
+        return Response::json(['error' => 'Invalid attempt id.', 'code' => 'validation_error'], 422);
+    }
+
+    $attempt = Attempt::with('exam')
+        ->where('id', $attemptId)
+        ->where('user_id', (int) $auth['payload']['sub'])
+        ->first();
+
+    if (!$attempt) {
+        return Response::json(['error' => 'Not found.', 'code' => 'not_found'], 404);
+    }
+
+    $questions = is_array($attempt->questions) ? $attempt->questions : [];
+    $finished = (bool) $attempt->finished_at;
+
+    if (!$finished) {
+        $questions = array_map(function ($row) {
+            if (!is_array($row)) {
+                return $row;
+            }
+            $copy = $row;
+            unset($copy['correct_answer'], $copy['correct'], $copy['answer']);
+            return $copy;
+        }, $questions);
+    }
+
+    return Response::json([
+        'attempt_id' => (int) $attempt->id,
+        'exam_id' => $attempt->exam_id ? (int) $attempt->exam_id : null,
+        'exam_title' => $attempt->exam ? $attempt->exam->title : null,
+        'finished_at' => $attempt->finished_at,
+        'started_at' => $attempt->started_at,
+        'correct_count' => $attempt->correct_count !== null ? (int) $attempt->correct_count : null,
+        'wrong_count' => $attempt->wrong_count !== null ? (int) $attempt->wrong_count : null,
+        'unanswered_count' => $attempt->unanswered_count !== null ? (int) $attempt->unanswered_count : null,
+        'total_questions' => $attempt->total_questions !== null ? (int) $attempt->total_questions : null,
+        'score' => $attempt->score !== null ? (int) $attempt->score : null,
+        'passed' => $attempt->passed !== null ? (bool) $attempt->passed : null,
+        'questions' => $questions,
+    ]);
+}
+
+function authenticateRequestUser()
+{
+    $token = $this->extractBearerToken();
+    if (!$token) {
+        return ['ok' => false, 'body' => ['error' => 'Unauthorized.', 'code' => 'unauthorized']];
+    }
+
+    $payload = $this->decodeAndValidateToken($token);
+    if (!$payload) {
+        return ['ok' => false, 'body' => ['error' => 'Unauthorized.', 'code' => 'unauthorized']];
+    }
+
+    return ['ok' => true, 'payload' => $payload];
+}
+
+function extractBearerToken()
+{
+    $header = (string) Request::header('Authorization', '');
+    if ($header === '') {
+        $header = (string) Request::server('HTTP_AUTHORIZATION', '');
+    }
+    if ($header === '') {
+        $header = (string) Request::server('REDIRECT_HTTP_AUTHORIZATION', '');
+    }
+    if ($header === '' && function_exists('getallheaders')) {
+        $headers = getallheaders();
+        if (is_array($headers) && isset($headers['Authorization'])) {
+            $header = (string) $headers['Authorization'];
+        } elseif (is_array($headers) && isset($headers['authorization'])) {
+            $header = (string) $headers['authorization'];
+        }
+    }
+    if (!preg_match('/^Bearer\s+(.+)$/i', $header, $matches)) {
+        return null;
+    }
+
+    return trim($matches[1]);
+}
+
+function decodeAndValidateToken($token)
+{
+    $parts = explode('.', $token);
+    if (count($parts) !== 3) {
+        return null;
+    }
+
+    list($headerEncoded, $payloadEncoded, $signatureEncoded) = $parts;
+    $signed = $headerEncoded . '.' . $payloadEncoded;
+    $expected = $this->base64UrlEncode(hash_hmac('sha256', $signed, $this->signingKey(), true));
+    if (!hash_equals($expected, $signatureEncoded)) {
+        return null;
+    }
+
+    $payload = json_decode($this->base64UrlDecode($payloadEncoded), true);
+    if (!is_array($payload) || empty($payload['sub']) || empty($payload['exp']) || empty($payload['jti'])) {
+        return null;
+    }
+
+    if ((int) $payload['exp'] < time()) {
+        return null;
+    }
+
+    if (Cache::get('api_token_blacklist_' . $payload['jti'])) {
+        return null;
+    }
+
+    return $payload;
+}
+
+function signingKey()
+{
+    $key = (string) Config::get('app.key');
+    if (strpos($key, 'base64:') === 0) {
+        $decoded = base64_decode(substr($key, 7), true);
+        if ($decoded !== false) {
+            return $decoded;
+        }
+    }
+
+    return $key;
+}
+
+function base64UrlEncode($value)
+{
+    return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+}
+
+function base64UrlDecode($value)
+{
+    $pad = strlen($value) % 4;
+    if ($pad > 0) {
+        $value .= str_repeat('=', 4 - $pad);
+    }
+
+    return base64_decode(strtr($value, '-_', '+/'));
+}
+?>
+==
