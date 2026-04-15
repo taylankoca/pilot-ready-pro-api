@@ -34,7 +34,7 @@ function onStart()
     }
 
     $questionCount = max(1, min(100, (int) array_get($input, 'question_count', 20)));
-    $questions = $this->extractQuestions((array) $exam->data);
+    $questions = $this->extractQuestions($this->normalizeExamData($exam->data));
     if (count($questions) === 0) {
         return Response::json(['error' => 'Exam has no questions.', 'code' => 'exam_has_no_questions'], 422);
     }
@@ -88,18 +88,36 @@ function onStart()
     ]);
 }
 
+function normalizeExamData($data)
+{
+    if (is_string($data)) {
+        $decoded = json_decode($data, true);
+        $data = is_array($decoded) ? $decoded : [];
+    }
+
+    return is_array($data) ? $data : [];
+}
+
 function extractQuestions($data)
 {
-    if (!is_array($data)) {
+    $data = $this->normalizeExamData($data);
+    if ($data === []) {
         return [];
     }
 
-    if (isset($data['questions']) && is_array($data['questions'])) {
-        return array_values($data['questions']);
+    foreach (['questions', 'bank', 'items', 'pool', 'sorular'] as $key) {
+        if (isset($data[$key]) && is_array($data[$key])) {
+            return array_values($data[$key]);
+        }
     }
 
-    if ($data !== [] && array_values($data) === $data) {
+    if (array_values($data) === $data) {
         return $data;
+    }
+
+    $vals = array_values($data);
+    if ($vals !== [] && is_array($vals[0])) {
+        return $vals;
     }
 
     return [];

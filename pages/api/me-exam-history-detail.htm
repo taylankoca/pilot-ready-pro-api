@@ -34,12 +34,12 @@ function onStart()
         return Response::json(['error' => 'Not found.', 'code' => 'not_found'], 404);
     }
 
-    $rawQuestions = is_array($attempt->questions) ? $attempt->questions : [];
+    $rawQuestions = $this->normalizeAttemptQuestions($attempt->questions);
     $finished = (bool) $attempt->finished_at;
 
     $pool = [];
     if ($attempt->exam) {
-        $pool = $this->extractQuestions((array) $attempt->exam->data);
+        $pool = $this->extractQuestions($this->normalizeExamData($attempt->exam->data));
     }
 
     $questions = [];
@@ -55,12 +55,8 @@ function onStart()
             if (isset($out['correct_answer']) && is_string($out['correct_answer'])) {
                 $out['correct_answer'] = strtoupper($out['correct_answer']);
             }
-            $src = (int) array_get($out, 'source_question_no', 0);
-            if ($src >= 1 && isset($pool[$src - 1]) && is_array($pool[$src - 1])) {
-                $out['question'] = $this->questionPayloadForDisplay($pool[$src - 1]);
-            } else {
-                $out['question'] = null;
-            }
+            $poolRow = $this->findPoolQuestionRow($pool, $out);
+            $out['question'] = is_array($poolRow) ? $this->questionPayloadForDisplay($poolRow) : null;
         } else {
             unset($out['correct_answer'], $out['correct'], $out['answer']);
         }
@@ -84,21 +80,113 @@ function onStart()
     ]);
 }
 
-function extractQuestions($data)
+function normalizeAttemptQuestions($raw)
 {
-    if (!is_array($data)) {
+    if (is_string($raw)) {
+        $decoded = json_decode($raw, true);
+        $raw = is_array($decoded) ? $decoded : [];
+    }
+
+    if (!is_array($raw)) {
         return [];
     }
 
-    if (isset($data['questions']) && is_array($data['questions'])) {
-        return array_values($data['questions']);
+    if ($raw !== [] && array_keys($raw) !== range(0, count($raw) - 1)) {
+        return array_values($raw);
     }
 
-    if ($data !== [] && array_values($data) === $data) {
+    return $raw;
+}
+
+function normalizeExamData($data)
+{
+    if (is_string($data)) {
+        $decoded = json_decode($data, true);
+        $data = is_array($decoded) ? $decoded : [];
+    }
+
+    return is_array($data) ? $data : [];
+}
+
+function extractQuestions($data)
+{
+    $data = $this->normalizeExamData($data);
+    if ($data === []) {
+        return [];
+    }
+
+    foreach (['questions', 'bank', 'items', 'pool', 'sorular'] as $key) {
+        if (isset($data[$key]) && is_array($data[$key])) {
+            return array_values($data[$key]);
+        }
+    }
+
+    if (array_values($data) === $data) {
         return $data;
     }
 
+    $vals = array_values($data);
+    if ($vals !== [] && is_array($vals[0])) {
+        return $vals;
+    }
+
     return [];
+}
+
+function findPoolQuestionRow($pool, $attemptRow)
+{
+    if (!is_array($pool) || $pool === [] || !is_array($attemptRow)) {
+        return null;
+    }
+
+    $n = count($pool);
+    $src = (int) array_get($attemptRow, 'source_question_no', 0);
+    if ($src >= 1 && $src <= $n && isset($pool[$src - 1]) && is_array($pool[$src - 1])) {
+        return $pool[$src - 1];
+    }
+
+    if ($src >= 0 && $src < $n && isset($pool[$src]) && is_array($pool[$src])) {
+        return $pool[$src];
+    }
+
+    $qk = (string) array_get($attemptRow, 'question_key', '');
+    $key = array_get($attemptRow, 'key');
+    $id = array_get($attemptRow, 'id');
+
+    foreach ($pool as $p) {
+        if (!is_array($p)) {
+            continue;
+        }
+        if ($qk !== '' && $this->poolRowMatchesQuestionKey($p, $qk)) {
+            return $p;
+        }
+        if ($key !== null && $key !== '' && $this->poolRowMatchesQuestionKey($p, (string) $key)) {
+            return $p;
+        }
+        if ($id !== null && $id !== '' && $this->poolRowMatchesQuestionKey($p, (string) $id)) {
+            return $p;
+        }
+    }
+
+    return null;
+}
+
+function poolRowMatchesQuestionKey($poolRow, $needle)
+{
+    if ($needle === '') {
+        return false;
+    }
+
+    foreach (['question_key', 'key', 'id', 'code', 'slug', 'uuid'] as $field) {
+        if (!array_key_exists($field, $poolRow)) {
+            continue;
+        }
+        if ((string) $poolRow[$field] === (string) $needle) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 function questionPayloadForDisplay($question)

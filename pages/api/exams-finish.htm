@@ -58,10 +58,10 @@ function onStart()
 
     $questions = $this->normalizeAttemptQuestions($attempt->questions);
     if (count($questions) === 0) {
-        $questions = $this->extractQuestions((array) $exam->data);
+        $questions = $this->extractQuestions($this->normalizeExamData($exam->data));
     }
 
-    $pool = $this->extractQuestions((array) $exam->data);
+    $pool = $this->extractQuestions($this->normalizeExamData($exam->data));
 
     $results = [];
     $correctCount = 0;
@@ -78,8 +78,11 @@ function onStart()
         $questionKey = (string) array_get($question, 'question_key', array_get($question, 'key', array_get($question, 'id', (string) $questionNo)));
 
         $correctAnswer = $this->resolveCorrectAnswer($question);
-        if (($correctAnswer === null || $correctAnswer === '') && $sourceQuestionNo >= 1 && isset($pool[$sourceQuestionNo - 1]) && is_array($pool[$sourceQuestionNo - 1])) {
-            $correctAnswer = $this->resolveCorrectAnswer($pool[$sourceQuestionNo - 1]);
+        if ($correctAnswer === null || $correctAnswer === '') {
+            $poolRow = $this->findPoolQuestionRow($pool, $question);
+            if (is_array($poolRow)) {
+                $correctAnswer = $this->resolveCorrectAnswer($poolRow);
+            }
         }
 
         $userAnswer = $this->resolveUserAnswer($answers, $questionNo, $sourceQuestionNo, $questionKey);
@@ -147,21 +150,95 @@ function onStart()
     ]);
 }
 
+function normalizeExamData($data)
+{
+    if (is_string($data)) {
+        $decoded = json_decode($data, true);
+        $data = is_array($decoded) ? $decoded : [];
+    }
+
+    return is_array($data) ? $data : [];
+}
+
 function extractQuestions($data)
 {
-    if (!is_array($data)) {
+    $data = $this->normalizeExamData($data);
+    if ($data === []) {
         return [];
     }
 
-    if (isset($data['questions']) && is_array($data['questions'])) {
-        return array_values($data['questions']);
+    foreach (['questions', 'bank', 'items', 'pool', 'sorular'] as $key) {
+        if (isset($data[$key]) && is_array($data[$key])) {
+            return array_values($data[$key]);
+        }
     }
 
-    if ($data !== [] && array_values($data) === $data) {
+    if (array_values($data) === $data) {
         return $data;
     }
 
+    $vals = array_values($data);
+    if ($vals !== [] && is_array($vals[0])) {
+        return $vals;
+    }
+
     return [];
+}
+
+function findPoolQuestionRow($pool, $attemptRow)
+{
+    if (!is_array($pool) || $pool === [] || !is_array($attemptRow)) {
+        return null;
+    }
+
+    $n = count($pool);
+    $src = (int) array_get($attemptRow, 'source_question_no', 0);
+    if ($src >= 1 && $src <= $n && isset($pool[$src - 1]) && is_array($pool[$src - 1])) {
+        return $pool[$src - 1];
+    }
+
+    if ($src >= 0 && $src < $n && isset($pool[$src]) && is_array($pool[$src])) {
+        return $pool[$src];
+    }
+
+    $qk = (string) array_get($attemptRow, 'question_key', '');
+    $key = array_get($attemptRow, 'key');
+    $id = array_get($attemptRow, 'id');
+
+    foreach ($pool as $p) {
+        if (!is_array($p)) {
+            continue;
+        }
+        if ($qk !== '' && $this->poolRowMatchesQuestionKey($p, $qk)) {
+            return $p;
+        }
+        if ($key !== null && $key !== '' && $this->poolRowMatchesQuestionKey($p, (string) $key)) {
+            return $p;
+        }
+        if ($id !== null && $id !== '' && $this->poolRowMatchesQuestionKey($p, (string) $id)) {
+            return $p;
+        }
+    }
+
+    return null;
+}
+
+function poolRowMatchesQuestionKey($poolRow, $needle)
+{
+    if ($needle === '') {
+        return false;
+    }
+
+    foreach (['question_key', 'key', 'id', 'code', 'slug', 'uuid'] as $field) {
+        if (!array_key_exists($field, $poolRow)) {
+            continue;
+        }
+        if ((string) $poolRow[$field] === (string) $needle) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 function normalizeAttemptQuestions($raw)

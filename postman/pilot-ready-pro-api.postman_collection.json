@@ -1,197 +1,248 @@
 {
   "info": {
     "name": "Pilot Ready Pro API",
-    "_postman_id": "d9dd867d-6ff9-4f57-8262-e9e06f6144ee",
-    "description": "October CMS theme-based API collection.",
-    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+    "description": "Pilot Ready Pro — Backend API v1.0.0\n\nKaynak: `openapi.yaml` (base path `/api/v1`).\n\nKimlik: `Authorization: Bearer <access_token>`. Login isteğindeki test scripti başarılı yanıtta `accessToken` koleksiyon değişkenine yazılır.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_postman_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
   },
   "item": [
     {
-      "name": "Auth Login",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}"
-        },
-        "url": "{{baseUrl}}/auth/login"
-      }
-    },
-    {
-      "name": "Auth Logout",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
-          }
-        ],
-        "url": "{{baseUrl}}/auth/logout"
-      }
-    },
-    {
-      "name": "Forgot Password",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"email\": \"{{email}}\"\n}"
-        },
-        "url": "{{baseUrl}}/auth/forgot-password"
-      }
-    },
-    {
-      "name": "Reset Password",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"token\": \"{{resetToken}}\",\n  \"new_password\": \"{{newPassword}}\"\n}"
-        },
-        "url": "{{baseUrl}}/auth/reset-password"
-      }
-    },
-    {
-      "name": "Change Password",
-      "request": {
-        "method": "PUT",
-        "header": [
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
+      "name": "Auth",
+      "description": "OpenAPI tag: Auth — giriş, çıkış, şifre akışları",
+      "item": [
+        {
+          "name": "POST /auth/login",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}"
+            },
+            "description": "Giriş — `LoginRequest`: email, password. 200: `AuthResponse` (access_token, user …).",
+            "url": "{{baseUrl}}/auth/login"
           },
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"current_password\": \"{{password}}\",\n  \"new_password\": \"{{newPassword}}\"\n}"
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  try {",
+                  "    var j = pm.response.json();",
+                  "    if (j.access_token) { pm.collectionVariables.set('accessToken', j.access_token); }",
+                  "  } catch (e) {}",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
         },
-        "url": "{{baseUrl}}/auth/password"
-      }
-    },
-    {
-      "name": "Get Profile",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
+        {
+          "name": "POST /auth/logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "description": "Çıkış — 204. Bearer gerekli.",
+            "url": "{{baseUrl}}/auth/logout"
           }
-        ],
-        "url": "{{baseUrl}}/me"
-      }
+        },
+        {
+          "name": "POST /auth/forgot-password",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\"\n}"
+            },
+            "description": "Şifre unuttum — `ForgotPasswordRequest`. 202: `ForgotPasswordResponse` (message).",
+            "url": "{{baseUrl}}/auth/forgot-password"
+          }
+        },
+        {
+          "name": "POST /auth/reset-password",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{resetToken}}\",\n  \"new_password\": \"{{newPassword}}\"\n}"
+            },
+            "description": "Yeni şifre (e-postadaki link) — `ResetPasswordRequest`: token, new_password (min 8). 204 veya 400.",
+            "url": "{{baseUrl}}/auth/reset-password"
+          }
+        },
+        {
+          "name": "PUT /auth/password",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"current_password\": \"{{password}}\",\n  \"new_password\": \"{{newPassword}}\"\n}"
+            },
+            "description": "Yeni şifre (ayarlar) — `ChangePasswordRequest`. 204; 422 mevcut şifre hatalı.",
+            "url": "{{baseUrl}}/auth/password"
+          }
+        }
+      ]
     },
     {
-      "name": "Patch Profile",
-      "request": {
-        "method": "PATCH",
-        "header": [
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
+      "name": "Profile",
+      "description": "OpenAPI tag: Profile — `GET/PATCH /me`",
+      "item": [
+        {
+          "name": "GET /me",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "description": "Profil — 200: `Profile` (id, email, full_name, phone).",
+            "url": "{{baseUrl}}/me"
+          }
+        },
+        {
+          "name": "PATCH /me",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"full_name\": \"API Test User\",\n  \"phone\": \"+90 555 111 22 33\"\n}"
+            },
+            "description": "Profil güncelleme — `ProfileUpdate`: phone, full_name (email yok). 200: `Profile`.",
+            "url": "{{baseUrl}}/me"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Exams",
+      "description": "OpenAPI tag: Exams — sınav listesi, havuz, başlat/bitir, geçmiş, deneme detayı",
+      "item": [
+        {
+          "name": "GET /exams",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "description": "Sınav listesi — 200: `ExamListResponse` (items: ExamSummary id, title, aircraft).",
+            "url": "{{baseUrl}}/exams"
+          }
+        },
+        {
+          "name": "GET /exams/{exam_id}",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "description": "Sınav havuzu (data) — 200: `ExamDetailResponse` (id, title, data string|object). 404 sınav yok.",
+            "url": "{{baseUrl}}/exams/{{examId}}"
+          }
+        },
+        {
+          "name": "POST /exams/{exam_id}/start",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question_count\": 20\n}"
+            },
+            "description": "Sınavı başlat — gövde opsiyonel; `ExamStartRequest` (question_count 1–100, varsayılan 20). 200: `ExamStartResponse`.",
+            "url": "{{baseUrl}}/exams/{{examId}}/start"
           },
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"full_name\": \"Test User\",\n  \"phone\": \"+90 555 000 00 00\"\n}"
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  try {",
+                  "    var j = pm.response.json();",
+                  "    if (j.attempt_id != null) { pm.collectionVariables.set('attemptId', String(j.attempt_id)); }",
+                  "  } catch (e) {}",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
         },
-        "url": "{{baseUrl}}/me"
-      }
-    },
-    {
-      "name": "Start Exam",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
-          },
-          {
-            "key": "Content-Type",
-            "value": "application/json"
+        {
+          "name": "POST /exams/{exam_id}/finish",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"attempt_id\": {{attemptId}},\n  \"answers\": {\n    \"1\": \"A\",\n    \"2\": \"B\"\n  }\n}"
+            },
+            "description": "Sınavı bitir — `ExamFinishRequest`: attempt_id, answers (question_no veya question_key anahtarları); started_at opsiyonel. 200: `ExamFinishResponse`. 422: validation veya code=already_finished.",
+            "url": "{{baseUrl}}/exams/{{examId}}/finish"
           }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"question_count\": 20\n}"
         },
-        "url": "{{baseUrl}}/exams/{{examId}}/start"
-      }
-    },
-    {
-      "name": "Finish Exam",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
-          },
-          {
-            "key": "Content-Type",
-            "value": "application/json"
+        {
+          "name": "GET /me/exam-history",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "description": "Sınav geçmişi — query: limit (default 20, max 100), offset (default 0). 200: `ExamHistoryListResponse` (items, total).",
+            "url": "{{baseUrl}}/me/exam-history?limit={{historyLimit}}&offset={{historyOffset}}"
           }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"attempt_id\": {{attemptId}},\n  \"answers\": {\n    \"1\": \"A\",\n    \"2\": \"B\"\n  }\n}"
         },
-        "url": "{{baseUrl}}/exams/{{examId}}/finish"
-      }
-    },
-    {
-      "name": "Exam Attempt Detail",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
+        {
+          "name": "GET /me/exam-history/{attempt_id}",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "description": "Sınav denemesi detayı — 200: `ExamAttemptDetailResponse` (ExamHistoryItem + questions). 404: kayıt yok veya kullanıcıya ait değil.",
+            "url": "{{baseUrl}}/me/exam-history/{{attemptId}}"
           }
-        ],
-        "url": "{{baseUrl}}/me/exam-history/{{attemptId}}"
-      }
-    },
-    {
-      "name": "Exam History",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
-          }
-        ],
-        "url": "{{baseUrl}}/me/exam-history?limit=20&offset=0"
-      }
+        }
+      ]
     }
   ],
   "variable": [
@@ -226,6 +277,14 @@
     {
       "key": "attemptId",
       "value": "1"
+    },
+    {
+      "key": "historyLimit",
+      "value": "20"
+    },
+    {
+      "key": "historyOffset",
+      "value": "0"
     }
   ]
 }

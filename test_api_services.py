@@ -129,6 +129,25 @@ def main() -> int:
     print_result("PATCH /me", me_patch)
     expect_status("PATCH /me", me_patch, {200})
 
+    # 3b) Exam catalog (OpenAPI: GET /exams, GET /exams/{exam_id})
+    exams_list = make_request(
+        method="GET",
+        url=f"{base}/exams",
+        timeout=args.timeout,
+        token=token,
+    )
+    print_result("GET /exams", exams_list)
+    expect_status("GET /exams", exams_list, {200})
+
+    exam_detail = make_request(
+        method="GET",
+        url=f"{base}/exams/{args.exam_id}",
+        timeout=args.timeout,
+        token=token,
+    )
+    print_result("GET /exams/{exam_id}", exam_detail)
+    expect_status("GET /exams/{exam_id}", exam_detail, {200, 404})
+
     # 4) Exam history
     history = make_request(
         method="GET",

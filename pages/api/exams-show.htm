@@ -1,0 +1,166 @@
+title = "API Get Exam"
+url = "/api/v1/exams/:exam_id"
+layout = "default"
+==
+<?php
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Request;
+use Illuminate\Support\Facades\Response;
+use Livstag\PilotReadyApi\Models\Exam;
+
+function onStart()
+{
+    if (Request::method() !== 'GET') {
+        return Response::json(['error' => 'Method not allowed', 'code' => 'method_not_allowed'], 405);
+    }
+
+    $auth = $this->authenticateRequestUser();
+    if (!$auth['ok']) {
+        return Response::json($auth['body'], 401);
+    }
+
+    $rawId = $this->param('exam_id');
+    if ($rawId === null || $rawId === '' || !ctype_digit((string) $rawId)) {
+        return Response::json(['error' => 'Exam not found.', 'code' => 'exam_not_found'], 404);
+    }
+
+    $examId = (int) $rawId;
+    if ($examId < 1) {
+        return Response::json(['error' => 'Exam not found.', 'code' => 'exam_not_found'], 404);
+    }
+
+    $exam = Exam::find($examId);
+    if (!$exam) {
+        return Response::json(['error' => 'Exam not found.', 'code' => 'exam_not_found'], 404);
+    }
+
+    return Response::json([
+        'id' => (int) $exam->id,
+        'title' => $exam->title,
+        'data' => $this->examDetailDataForResponse($exam),
+    ]);
+}
+
+function examDetailDataForResponse($exam)
+{
+    $data = $exam->data;
+
+    if ($data === null || $data === '') {
+        return null;
+    }
+
+    if (is_array($data)) {
+        return $data;
+    }
+
+    if (is_string($data)) {
+        $decoded = json_decode($data, true);
+        if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
+            return $decoded;
+        }
+
+        return $data;
+    }
+
+    return $data;
+}
+
+function authenticateRequestUser()
+{
+    $token = $this->extractBearerToken();
+    if (!$token) {
+        return ['ok' => false, 'body' => ['error' => 'Unauthorized.', 'code' => 'unauthorized']];
+    }
+
+    $payload = $this->decodeAndValidateToken($token);
+    if (!$payload) {
+        return ['ok' => false, 'body' => ['error' => 'Unauthorized.', 'code' => 'unauthorized']];
+    }
+
+    return ['ok' => true, 'payload' => $payload];
+}
+
+function extractBearerToken()
+{
+    $header = (string) Request::header('Authorization', '');
+    if ($header === '') {
+        $header = (string) Request::server('HTTP_AUTHORIZATION', '');
+    }
+    if ($header === '') {
+        $header = (string) Request::server('REDIRECT_HTTP_AUTHORIZATION', '');
+    }
+    if ($header === '' && function_exists('getallheaders')) {
+        $headers = getallheaders();
+        if (is_array($headers) && isset($headers['Authorization'])) {
+            $header = (string) $headers['Authorization'];
+        } elseif (is_array($headers) && isset($headers['authorization'])) {
+            $header = (string) $headers['authorization'];
+        }
+    }
+    if (!preg_match('/^Bearer\s+(.+)$/i', $header, $matches)) {
+        return null;
+    }
+
+    return trim($matches[1]);
+}
+
+function decodeAndValidateToken($token)
+{
+    $parts = explode('.', $token);
+    if (count($parts) !== 3) {
+        return null;
+    }
+
+    list($headerEncoded, $payloadEncoded, $signatureEncoded) = $parts;
+    $signed = $headerEncoded . '.' . $payloadEncoded;
+    $expected = $this->base64UrlEncode(hash_hmac('sha256', $signed, $this->signingKey(), true));
+    if (!hash_equals($expected, $signatureEncoded)) {
+        return null;
+    }
+
+    $payload = json_decode($this->base64UrlDecode($payloadEncoded), true);
+    if (!is_array($payload) || empty($payload['sub']) || empty($payload['exp']) || empty($payload['jti'])) {
+        return null;
+    }
+
+    if ((int) $payload['exp'] < time()) {
+        return null;
+    }
+
+    if (Cache::get('api_token_blacklist_' . $payload['jti'])) {
+        return null;
+    }
+
+    return $payload;
+}
+
+function signingKey()
+{
+    $key = (string) Config::get('app.key');
+    if (strpos($key, 'base64:') === 0) {
+        $decoded = base64_decode(substr($key, 7), true);
+        if ($decoded !== false) {
+            return $decoded;
+        }
+    }
+
+    return $key;
+}
+
+function base64UrlEncode($value)
+{
+    return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+}
+
+function base64UrlDecode($value)
+{
+    $pad = strlen($value) % 4;
+    if ($pad > 0) {
+        $value .= str_repeat('=', 4 - $pad);
+    }
+
+    return base64_decode(strtr($value, '-_', '+/'));
+}
+?>
+==
