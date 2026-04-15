@@ -163,7 +163,7 @@
   "variable": [
     {
       "key": "baseUrl",
-      "value": "http://localhost/api/v1"
+      "value": "https://api.pilotready.pro/api/v1"
     },
     {
       "key": "email",
