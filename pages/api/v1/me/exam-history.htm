@@ -1,0 +1,137 @@
+title = "API Exam History"
+url = "/api/v1/me/exam-history"
+layout = "default"
+is_hidden = 1
+==
+<?php
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Request;
+use Illuminate\Support\Facades\Response;
+use Livstag\PilotReadyApi\Models\Attempt;
+
+function onStart()
+{
+    if (Request::method() !== 'GET') {
+        return Response::json(['error' => 'Method not allowed', 'code' => 'method_not_allowed'], 405);
+    }
+
+    $auth = $this->authenticateRequestUser();
+    if (!$auth['ok']) {
+        return Response::json($auth['body'], 401);
+    }
+
+    $limit = min(100, max(1, (int) Request::query('limit', 20)));
+    $offset = max(0, (int) Request::query('offset', 0));
+
+    $query = Attempt::with('exam')->where('user_id', (int) $auth['payload']['sub']);
+    $total = $query->count();
+    $attempts = $query->orderBy('finished_at', 'desc')->skip($offset)->take($limit)->get();
+
+    $items = [];
+    foreach ($attempts as $attempt) {
+        $items[] = [
+            'attempt_id' => (int) $attempt->id,
+            'exam_id' => $attempt->exam_id ? (int) $attempt->exam_id : null,
+            'exam_title' => $attempt->exam ? $attempt->exam->title : null,
+            'finished_at' => $attempt->finished_at,
+            'started_at' => $attempt->started_at,
+            'correct_count' => $attempt->correct_count !== null ? (int) $attempt->correct_count : null,
+            'wrong_count' => $attempt->wrong_count !== null ? (int) $attempt->wrong_count : null,
+            'unanswered_count' => $attempt->unanswered_count !== null ? (int) $attempt->unanswered_count : null,
+            'total_questions' => $attempt->total_questions !== null ? (int) $attempt->total_questions : null,
+            'score' => $attempt->score !== null ? (int) $attempt->score : null,
+            'passed' => $attempt->passed !== null ? (bool) $attempt->passed : null,
+        ];
+    }
+
+    return Response::json([
+        'items' => $items,
+        'total' => (int) $total,
+    ]);
+}
+
+function authenticateRequestUser()
+{
+    $token = $this->extractBearerToken();
+    if (!$token) {
+        return ['ok' => false, 'body' => ['error' => 'Unauthorized.', 'code' => 'unauthorized']];
+    }
+
+    $payload = $this->decodeAndValidateToken($token);
+    if (!$payload) {
+        return ['ok' => false, 'body' => ['error' => 'Unauthorized.', 'code' => 'unauthorized']];
+    }
+
+    return ['ok' => true, 'payload' => $payload];
+}
+
+function extractBearerToken()
+{
+    $header = (string) Request::header('Authorization', '');
+    if (!preg_match('/^Bearer\s+(.+)$/i', $header, $matches)) {
+        return null;
+    }
+
+    return trim($matches[1]);
+}
+
+function decodeAndValidateToken($token)
+{
+    $parts = explode('.', $token);
+    if (count($parts) !== 3) {
+        return null;
+    }
+
+    list($headerEncoded, $payloadEncoded, $signatureEncoded) = $parts;
+    $signed = $headerEncoded . '.' . $payloadEncoded;
+    $expected = $this->base64UrlEncode(hash_hmac('sha256', $signed, $this->signingKey(), true));
+    if (!hash_equals($expected, $signatureEncoded)) {
+        return null;
+    }
+
+    $payload = json_decode($this->base64UrlDecode($payloadEncoded), true);
+    if (!is_array($payload) || empty($payload['sub']) || empty($payload['exp']) || empty($payload['jti'])) {
+        return null;
+    }
+
+    if ((int) $payload['exp'] < time()) {
+        return null;
+    }
+
+    if (Cache::get('api_token_blacklist_' . $payload['jti'])) {
+        return null;
+    }
+
+    return $payload;
+}
+
+function signingKey()
+{
+    $key = (string) Config::get('app.key');
+    if (strpos($key, 'base64:') === 0) {
+        $decoded = base64_decode(substr($key, 7), true);
+        if ($decoded !== false) {
+            return $decoded;
+        }
+    }
+
+    return $key;
+}
+
+function base64UrlEncode($value)
+{
+    return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+}
+
+function base64UrlDecode($value)
+{
+    $pad = strlen($value) % 4;
+    if ($pad > 0) {
+        $value .= str_repeat('=', 4 - $pad);
+    }
+
+    return base64_decode(strtr($value, '-_', '+/'));
+}
+?>
+==

@@ -1,0 +1,94 @@
+title = "API Auth Login"
+url = "/api/v1/auth/login"
+layout = "default"
+is_hidden = 1
+==
+<?php
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Request;
+use Illuminate\Support\Facades\Response;
+use Illuminate\Support\Facades\Config;
+use Livstag\PilotReadyApi\Models\User;
+
+function onStart()
+{
+    if (Request::method() !== 'POST') {
+        return Response::json(['error' => 'Method not allowed', 'code' => 'method_not_allowed'], 405);
+    }
+
+    $input = Request::json()->all();
+    if (empty($input)) {
+        $input = Request::all();
+    }
+
+    $email = strtolower(trim((string) array_get($input, 'email', '')));
+    $password = (string) array_get($input, 'password', '');
+
+    if ($email === '' || $password === '') {
+        return Response::json(['error' => 'Email and password are required.', 'code' => 'validation_error'], 422);
+    }
+
+    $user = User::where('email', $email)->first();
+    if (!$user || !$user->password || !Hash::check($password, $user->password)) {
+        return Response::json(['error' => 'Invalid credentials.', 'code' => 'invalid_credentials'], 401);
+    }
+
+    $tokenData = $this->issueAccessToken((int) $user->id);
+
+    return Response::json([
+        'access_token' => $tokenData['token'],
+        'refresh_token' => null,
+        'token_type' => 'Bearer',
+        'expires_in' => $tokenData['expires_in'],
+        'user' => [
+            'id' => (int) $user->id,
+            'email' => $user->email,
+            'full_name' => $user->fullname,
+            'phone' => $user->phone,
+        ],
+    ]);
+}
+
+function issueAccessToken($userId)
+{
+    $issuedAt = time();
+    $expiresIn = 3600;
+    $expiresAt = $issuedAt + $expiresIn;
+
+    $header = ['alg' => 'HS256', 'typ' => 'JWT'];
+    $payload = [
+        'sub' => $userId,
+        'iat' => $issuedAt,
+        'exp' => $expiresAt,
+        'jti' => bin2hex(random_bytes(16)),
+    ];
+
+    $headerEncoded = $this->base64UrlEncode(json_encode($header));
+    $payloadEncoded = $this->base64UrlEncode(json_encode($payload));
+    $signature = hash_hmac('sha256', $headerEncoded . '.' . $payloadEncoded, $this->signingKey(), true);
+
+    return [
+        'token' => $headerEncoded . '.' . $payloadEncoded . '.' . $this->base64UrlEncode($signature),
+        'expires_in' => $expiresIn,
+    ];
+}
+
+function signingKey()
+{
+    $key = (string) Config::get('app.key');
+    if (strpos($key, 'base64:') === 0) {
+        $decoded = base64_decode(substr($key, 7), true);
+        if ($decoded !== false) {
+            return $decoded;
+        }
+    }
+
+    return $key;
+}
+
+function base64UrlEncode($value)
+{
+    return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+}
+?>
+==

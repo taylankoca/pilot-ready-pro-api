@@ -1,0 +1,138 @@
+title = "API Profile"
+url = "/api/v1/me"
+layout = "default"
+is_hidden = 1
+==
+<?php
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Request;
+use Illuminate\Support\Facades\Response;
+use Livstag\PilotReadyApi\Models\User;
+
+function onStart()
+{
+    $method = Request::method();
+    if (!in_array($method, ['GET', 'PATCH'])) {
+        return Response::json(['error' => 'Method not allowed', 'code' => 'method_not_allowed'], 405);
+    }
+
+    $auth = $this->authenticateRequestUser();
+    if (!$auth['ok']) {
+        return Response::json($auth['body'], 401);
+    }
+
+    $user = User::find((int) $auth['payload']['sub']);
+    if (!$user) {
+        return Response::json(['error' => 'Unauthorized.', 'code' => 'unauthorized'], 401);
+    }
+
+    if ($method === 'PATCH') {
+        $input = Request::json()->all();
+        if (empty($input)) {
+            $input = Request::all();
+        }
+
+        if (array_key_exists('phone', $input)) {
+            $user->phone = array_get($input, 'phone');
+        }
+
+        if (array_key_exists('full_name', $input)) {
+            $user->fullname = array_get($input, 'full_name');
+        }
+
+        $user->save();
+    }
+
+    return Response::json([
+        'id' => (int) $user->id,
+        'email' => $user->email,
+        'full_name' => $user->fullname,
+        'phone' => $user->phone,
+    ]);
+}
+
+function authenticateRequestUser()
+{
+    $token = $this->extractBearerToken();
+    if (!$token) {
+        return ['ok' => false, 'body' => ['error' => 'Unauthorized.', 'code' => 'unauthorized']];
+    }
+
+    $payload = $this->decodeAndValidateToken($token);
+    if (!$payload) {
+        return ['ok' => false, 'body' => ['error' => 'Unauthorized.', 'code' => 'unauthorized']];
+    }
+
+    return ['ok' => true, 'payload' => $payload];
+}
+
+function extractBearerToken()
+{
+    $header = (string) Request::header('Authorization', '');
+    if (!preg_match('/^Bearer\s+(.+)$/i', $header, $matches)) {
+        return null;
+    }
+
+    return trim($matches[1]);
+}
+
+function decodeAndValidateToken($token)
+{
+    $parts = explode('.', $token);
+    if (count($parts) !== 3) {
+        return null;
+    }
+
+    list($headerEncoded, $payloadEncoded, $signatureEncoded) = $parts;
+    $signed = $headerEncoded . '.' . $payloadEncoded;
+    $expected = $this->base64UrlEncode(hash_hmac('sha256', $signed, $this->signingKey(), true));
+    if (!hash_equals($expected, $signatureEncoded)) {
+        return null;
+    }
+
+    $payload = json_decode($this->base64UrlDecode($payloadEncoded), true);
+    if (!is_array($payload) || empty($payload['sub']) || empty($payload['exp']) || empty($payload['jti'])) {
+        return null;
+    }
+
+    if ((int) $payload['exp'] < time()) {
+        return null;
+    }
+
+    if (Cache::get('api_token_blacklist_' . $payload['jti'])) {
+        return null;
+    }
+
+    return $payload;
+}
+
+function signingKey()
+{
+    $key = (string) Config::get('app.key');
+    if (strpos($key, 'base64:') === 0) {
+        $decoded = base64_decode(substr($key, 7), true);
+        if ($decoded !== false) {
+            return $decoded;
+        }
+    }
+
+    return $key;
+}
+
+function base64UrlEncode($value)
+{
+    return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+}
+
+function base64UrlDecode($value)
+{
+    $pad = strlen($value) % 4;
+    if ($pad > 0) {
+        $value .= str_repeat('=', 4 - $pad);
+    }
+
+    return base64_decode(strtr($value, '-_', '+/'));
+}
+?>
+==

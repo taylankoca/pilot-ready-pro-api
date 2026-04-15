@@ -1,0 +1,223 @@
+title = "API Finish Exam"
+url = "/api/v1/exams/:exam_id/finish"
+layout = "default"
+is_hidden = 1
+==
+<?php
+use Carbon\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Request;
+use Illuminate\Support\Facades\Response;
+use Livstag\PilotReadyApi\Models\Attempt;
+use Livstag\PilotReadyApi\Models\Exam;
+
+function onStart()
+{
+    if (Request::method() !== 'POST') {
+        return Response::json(['error' => 'Method not allowed', 'code' => 'method_not_allowed'], 405);
+    }
+
+    $auth = $this->authenticateRequestUser();
+    if (!$auth['ok']) {
+        return Response::json($auth['body'], 401);
+    }
+
+    $examId = (int) $this->param('exam_id');
+    $exam = Exam::find($examId);
+    if (!$exam) {
+        return Response::json(['error' => 'Exam not found.', 'code' => 'exam_not_found'], 404);
+    }
+
+    $input = Request::json()->all();
+    if (empty($input)) {
+        $input = Request::all();
+    }
+
+    $answers = array_get($input, 'answers', []);
+    if (!is_array($answers)) {
+        return Response::json(['error' => 'answers must be an object.', 'code' => 'validation_error'], 422);
+    }
+
+    $questions = $this->extractQuestions((array) $exam->data);
+    $results = [];
+    $correctCount = 0;
+    $wrongCount = 0;
+    $unansweredCount = 0;
+
+    foreach ($questions as $index => $question) {
+        $questionKey = (string) array_get($question, 'key', array_get($question, 'id', (string) ($index + 1)));
+        $correctAnswer = array_get($question, 'correct_answer', array_get($question, 'correct', array_get($question, 'answer')));
+        $userAnswer = array_key_exists($questionKey, $answers) ? $answers[$questionKey] : null;
+
+        if ($userAnswer === null || $userAnswer === '') {
+            $unansweredCount++;
+            $isCorrect = false;
+        } else {
+            $isCorrect = $this->compareAnswers($userAnswer, $correctAnswer);
+            if ($isCorrect) {
+                $correctCount++;
+            } else {
+                $wrongCount++;
+            }
+        }
+
+        $results[] = [
+            'question_key' => $questionKey,
+            'is_correct' => $isCorrect,
+            'correct_answer' => $correctAnswer,
+            'user_answer' => $userAnswer,
+        ];
+    }
+
+    $totalQuestions = count($questions);
+    $score = $totalQuestions > 0 ? (int) round(($correctCount * 100) / $totalQuestions) : 0;
+    $passThreshold = $exam->score !== null ? (int) $exam->score : 70;
+    $passed = $score >= $passThreshold;
+
+    $startedAt = array_get($input, 'started_at');
+    $startedAtValue = null;
+    if ($startedAt) {
+        try {
+            $startedAtValue = Carbon::parse($startedAt)->toDateTimeString();
+        } catch (\Exception $e) {
+            $startedAtValue = null;
+        }
+    }
+
+    $finishedAtValue = Carbon::now()->toDateTimeString();
+
+    $attempt = new Attempt();
+    $attempt->user_id = (int) $auth['payload']['sub'];
+    $attempt->exam_id = $examId;
+    $attempt->correct_count = $correctCount;
+    $attempt->wrong_count = $wrongCount;
+    $attempt->unanswered_count = $unansweredCount;
+    $attempt->total_questions = $totalQuestions;
+    $attempt->score = $score;
+    $attempt->passed = $passed;
+    $attempt->started_at = $startedAtValue;
+    $attempt->finished_at = $finishedAtValue;
+    $attempt->save();
+
+    return Response::json([
+        'attempt_id' => (int) $attempt->id,
+        'exam_id' => $examId,
+        'correct_count' => $correctCount,
+        'wrong_count' => $wrongCount,
+        'unanswered_count' => $unansweredCount,
+        'total_questions' => $totalQuestions,
+        'score' => $score,
+        'passed' => $passed,
+        'started_at' => $attempt->started_at,
+        'finished_at' => $attempt->finished_at,
+        'questions' => $results,
+    ]);
+}
+
+function extractQuestions($data)
+{
+    if (isset($data['questions']) && is_array($data['questions'])) {
+        return $data['questions'];
+    }
+
+    if (array_values($data) === $data) {
+        return $data;
+    }
+
+    return [];
+}
+
+function compareAnswers($left, $right)
+{
+    if (is_array($left) || is_array($right)) {
+        return json_encode($left) === json_encode($right);
+    }
+
+    return (string) $left === (string) $right;
+}
+
+function authenticateRequestUser()
+{
+    $token = $this->extractBearerToken();
+    if (!$token) {
+        return ['ok' => false, 'body' => ['error' => 'Unauthorized.', 'code' => 'unauthorized']];
+    }
+
+    $payload = $this->decodeAndValidateToken($token);
+    if (!$payload) {
+        return ['ok' => false, 'body' => ['error' => 'Unauthorized.', 'code' => 'unauthorized']];
+    }
+
+    return ['ok' => true, 'payload' => $payload];
+}
+
+function extractBearerToken()
+{
+    $header = (string) Request::header('Authorization', '');
+    if (!preg_match('/^Bearer\s+(.+)$/i', $header, $matches)) {
+        return null;
+    }
+
+    return trim($matches[1]);
+}
+
+function decodeAndValidateToken($token)
+{
+    $parts = explode('.', $token);
+    if (count($parts) !== 3) {
+        return null;
+    }
+
+    list($headerEncoded, $payloadEncoded, $signatureEncoded) = $parts;
+    $signed = $headerEncoded . '.' . $payloadEncoded;
+    $expected = $this->base64UrlEncode(hash_hmac('sha256', $signed, $this->signingKey(), true));
+    if (!hash_equals($expected, $signatureEncoded)) {
+        return null;
+    }
+
+    $payload = json_decode($this->base64UrlDecode($payloadEncoded), true);
+    if (!is_array($payload) || empty($payload['sub']) || empty($payload['exp']) || empty($payload['jti'])) {
+        return null;
+    }
+
+    if ((int) $payload['exp'] < time()) {
+        return null;
+    }
+
+    if (Cache::get('api_token_blacklist_' . $payload['jti'])) {
+        return null;
+    }
+
+    return $payload;
+}
+
+function signingKey()
+{
+    $key = (string) Config::get('app.key');
+    if (strpos($key, 'base64:') === 0) {
+        $decoded = base64_decode(substr($key, 7), true);
+        if ($decoded !== false) {
+            return $decoded;
+        }
+    }
+
+    return $key;
+}
+
+function base64UrlEncode($value)
+{
+    return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+}
+
+function base64UrlDecode($value)
+{
+    $pad = strlen($value) % 4;
+    if ($pad > 0) {
+        $value .= str_repeat('=', 4 - $pad);
+    }
+
+    return base64_decode(strtr($value, '-_', '+/'));
+}
+?>
+==
