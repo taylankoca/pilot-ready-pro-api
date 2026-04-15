@@ -56,24 +56,33 @@ function onStart()
         return Response::json(['error' => 'Attempt already finished.', 'code' => 'already_finished'], 422);
     }
 
-    $questions = is_array($attempt->questions) ? $attempt->questions : $this->extractQuestions((array) $exam->data);
+    $questions = $this->normalizeAttemptQuestions($attempt->questions);
+    if (count($questions) === 0) {
+        $questions = $this->extractQuestions((array) $exam->data);
+    }
+
+    $pool = $this->extractQuestions((array) $exam->data);
+
     $results = [];
     $correctCount = 0;
     $wrongCount = 0;
     $unansweredCount = 0;
 
     foreach ($questions as $index => $question) {
+        if (!is_array($question)) {
+            continue;
+        }
+
         $questionNo = (int) array_get($question, 'question_no', $index + 1);
         $sourceQuestionNo = (int) array_get($question, 'source_question_no', 0);
         $questionKey = (string) array_get($question, 'question_key', array_get($question, 'key', array_get($question, 'id', (string) $questionNo)));
-        $correctAnswer = array_get($question, 'correct_answer', array_get($question, 'correct', array_get($question, 'answer')));
-        $questionNoKey = (string) $questionNo;
-        $userAnswer = null;
-        if (array_key_exists($questionNoKey, $answers)) {
-            $userAnswer = $answers[$questionNoKey];
-        } elseif (array_key_exists($questionKey, $answers)) {
-            $userAnswer = $answers[$questionKey];
+
+        $correctAnswer = $this->resolveCorrectAnswer($question);
+        if (($correctAnswer === null || $correctAnswer === '') && $sourceQuestionNo >= 1 && isset($pool[$sourceQuestionNo - 1]) && is_array($pool[$sourceQuestionNo - 1])) {
+            $correctAnswer = $this->resolveCorrectAnswer($pool[$sourceQuestionNo - 1]);
         }
+
+        $userAnswer = $this->resolveUserAnswer($answers, $questionNo, $sourceQuestionNo, $questionKey);
 
         if ($userAnswer === null || $userAnswer === '') {
             $unansweredCount++;
@@ -97,10 +106,10 @@ function onStart()
         ];
     }
 
-    $totalQuestions = count($questions);
+    $totalQuestions = count($results);
     $score = $totalQuestions > 0 ? (int) round(($correctCount * 100) / $totalQuestions) : 0;
     $passThreshold = $exam->score !== null ? (int) $exam->score : 70;
-    $passed = $score >= $passThreshold;
+    $passed = $totalQuestions > 0 ? ($score >= $passThreshold) : false;
 
     $finishedAtValue = Carbon::now()->toDateTimeString();
 
@@ -109,7 +118,7 @@ function onStart()
     $attempt->unanswered_count = $unansweredCount;
     $attempt->total_questions = $totalQuestions;
     $attempt->score = $score;
-    $attempt->passed = $passed;
+    $attempt->passed = (bool) $passed;
     if (!$attempt->started_at) {
         $startedAt = array_get($input, 'started_at');
         if ($startedAt) {
@@ -140,15 +149,89 @@ function onStart()
 
 function extractQuestions($data)
 {
-    if (isset($data['questions']) && is_array($data['questions'])) {
-        return $data['questions'];
+    if (!is_array($data)) {
+        return [];
     }
 
-    if (array_values($data) === $data) {
+    if (isset($data['questions']) && is_array($data['questions'])) {
+        return array_values($data['questions']);
+    }
+
+    if ($data !== [] && array_values($data) === $data) {
         return $data;
     }
 
     return [];
+}
+
+function normalizeAttemptQuestions($raw)
+{
+    if (is_string($raw)) {
+        $decoded = json_decode($raw, true);
+        $raw = is_array($decoded) ? $decoded : [];
+    }
+
+    if (!is_array($raw)) {
+        return [];
+    }
+
+    if ($raw !== [] && array_keys($raw) !== range(0, count($raw) - 1)) {
+        return array_values($raw);
+    }
+
+    return $raw;
+}
+
+function resolveCorrectAnswer($question)
+{
+    if (!is_array($question)) {
+        return null;
+    }
+
+    $keys = ['correct_answer', 'correct', 'answer', 'right', 'solution', 'expected', 'true_answer', 'key_answer'];
+    foreach ($keys as $key) {
+        if (!array_key_exists($key, $question)) {
+            continue;
+        }
+        $val = $question[$key];
+        if ($val !== null && $val !== '') {
+            return $val;
+        }
+    }
+
+    return null;
+}
+
+function resolveUserAnswer($answers, $questionNo, $sourceQuestionNo, $questionKey)
+{
+    if (!is_array($answers)) {
+        return null;
+    }
+
+    $candidates = [
+        (string) $questionNo,
+        $questionNo,
+    ];
+
+    if ($sourceQuestionNo > 0) {
+        $candidates[] = (string) $sourceQuestionNo;
+        $candidates[] = $sourceQuestionNo;
+    }
+
+    if ($questionKey !== '') {
+        $candidates[] = $questionKey;
+    }
+
+    foreach ($candidates as $key) {
+        if ($key === null || $key === '') {
+            continue;
+        }
+        if (array_key_exists($key, $answers)) {
+            return $answers[$key];
+        }
+    }
+
+    return null;
 }
 
 function compareAnswers($left, $right)
@@ -157,7 +240,30 @@ function compareAnswers($left, $right)
         return json_encode($left) === json_encode($right);
     }
 
-    return (string) $left === (string) $right;
+    if ($left === null && $right === null) {
+        return true;
+    }
+
+    if ($left === null || $right === null) {
+        return false;
+    }
+
+    if (is_bool($left) || is_bool($right)) {
+        return (bool) $left === (bool) $right;
+    }
+
+    if (is_numeric($left) && is_numeric($right)) {
+        return (string) $left === (string) $right || (float) $left == (float) $right;
+    }
+
+    $l = trim((string) $left);
+    $r = trim((string) $right);
+
+    if ($l === '' && $r === '') {
+        return true;
+    }
+
+    return strcasecmp($l, $r) === 0;
 }
 
 function authenticateRequestUser()

@@ -90,11 +90,15 @@ function onStart()
 
 function extractQuestions($data)
 {
-    if (isset($data['questions']) && is_array($data['questions'])) {
-        return $data['questions'];
+    if (!is_array($data)) {
+        return [];
     }
 
-    if (array_values($data) === $data) {
+    if (isset($data['questions']) && is_array($data['questions'])) {
+        return array_values($data['questions']);
+    }
+
+    if ($data !== [] && array_values($data) === $data) {
         return $data;
     }
 
