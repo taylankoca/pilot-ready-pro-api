@@ -33,21 +33,43 @@ function onStart()
         $input = Request::all();
     }
 
+    $attemptId = (int) array_get($input, 'attempt_id', 0);
+    if ($attemptId < 1) {
+        return Response::json(['error' => 'attempt_id is required.', 'code' => 'validation_error'], 422);
+    }
+
     $answers = array_get($input, 'answers', []);
     if (!is_array($answers)) {
         return Response::json(['error' => 'answers must be an object.', 'code' => 'validation_error'], 422);
     }
 
-    $questions = $this->extractQuestions((array) $exam->data);
+    $attempt = Attempt::where('id', $attemptId)
+        ->where('user_id', (int) $auth['payload']['sub'])
+        ->where('exam_id', $examId)
+        ->first();
+
+    if (!$attempt) {
+        return Response::json(['error' => 'Attempt not found.', 'code' => 'attempt_not_found'], 404);
+    }
+
+    $questions = is_array($attempt->questions) ? $attempt->questions : $this->extractQuestions((array) $exam->data);
     $results = [];
     $correctCount = 0;
     $wrongCount = 0;
     $unansweredCount = 0;
 
     foreach ($questions as $index => $question) {
-        $questionKey = (string) array_get($question, 'key', array_get($question, 'id', (string) ($index + 1)));
+        $questionNo = (int) array_get($question, 'question_no', $index + 1);
+        $sourceQuestionNo = (int) array_get($question, 'source_question_no', 0);
+        $questionKey = (string) array_get($question, 'question_key', array_get($question, 'key', array_get($question, 'id', (string) $questionNo)));
         $correctAnswer = array_get($question, 'correct_answer', array_get($question, 'correct', array_get($question, 'answer')));
-        $userAnswer = array_key_exists($questionKey, $answers) ? $answers[$questionKey] : null;
+        $questionNoKey = (string) $questionNo;
+        $userAnswer = null;
+        if (array_key_exists($questionNoKey, $answers)) {
+            $userAnswer = $answers[$questionNoKey];
+        } elseif (array_key_exists($questionKey, $answers)) {
+            $userAnswer = $answers[$questionKey];
+        }
 
         if ($userAnswer === null || $userAnswer === '') {
             $unansweredCount++;
@@ -62,6 +84,8 @@ function onStart()
         }
 
         $results[] = [
+            'question_no' => $questionNo,
+            'source_question_no' => $sourceQuestionNo,
             'question_key' => $questionKey,
             'is_correct' => $isCorrect,
             'correct_answer' => $correctAnswer,
@@ -74,28 +98,23 @@ function onStart()
     $passThreshold = $exam->score !== null ? (int) $exam->score : 70;
     $passed = $score >= $passThreshold;
 
-    $startedAt = array_get($input, 'started_at');
-    $startedAtValue = null;
-    if ($startedAt) {
-        try {
-            $startedAtValue = Carbon::parse($startedAt)->toDateTimeString();
-        } catch (\Exception $e) {
-            $startedAtValue = null;
-        }
-    }
-
     $finishedAtValue = Carbon::now()->toDateTimeString();
 
-    $attempt = new Attempt();
-    $attempt->user_id = (int) $auth['payload']['sub'];
-    $attempt->exam_id = $examId;
     $attempt->correct_count = $correctCount;
     $attempt->wrong_count = $wrongCount;
     $attempt->unanswered_count = $unansweredCount;
     $attempt->total_questions = $totalQuestions;
     $attempt->score = $score;
     $attempt->passed = $passed;
-    $attempt->started_at = $startedAtValue;
+    if (!$attempt->started_at) {
+        $startedAt = array_get($input, 'started_at');
+        if ($startedAt) {
+            try {
+                $attempt->started_at = Carbon::parse($startedAt)->toDateTimeString();
+            } catch (\Exception $e) {
+            }
+        }
+    }
     $attempt->finished_at = $finishedAtValue;
     $attempt->questions = $results;
     $attempt->save();

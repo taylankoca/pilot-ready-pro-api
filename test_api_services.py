@@ -27,6 +27,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--new-password", default=None, help="Optional new password for change-password test")
     parser.add_argument("--exam-id", type=int, default=1, help="Exam ID used for finish endpoint")
     parser.add_argument("--timeout", type=int, default=20, help="HTTP timeout in seconds")
+    parser.add_argument("--question-count", type=int, default=20, help="Question count requested at exam start")
     parser.add_argument("--skip-password-change", action="store_true", help="Skip PUT /auth/password test")
     parser.add_argument("--skip-finish", action="store_true", help="Skip POST /exams/{id}/finish test")
     return parser.parse_args()
@@ -138,16 +139,42 @@ def main() -> int:
     print_result("GET /me/exam-history", history)
     expect_status("GET /me/exam-history", history, {200})
 
-    # 5) Finish exam (optional)
+    # 5) Start + finish exam (optional)
     if not args.skip_finish:
+        start = make_request(
+            method="POST",
+            url=f"{base}/exams/{args.exam_id}/start",
+            timeout=args.timeout,
+            token=token,
+            body={"question_count": args.question_count},
+        )
+        print_result("POST /exams/{exam_id}/start", start)
+        expect_status("POST /exams/{exam_id}/start", start, {200, 404, 422})
+
+        if start["status"] != 200:
+            raise RuntimeError("Exam start failed, finish test cannot continue")
+
+        start_json = start.get("body_json") or {}
+        attempt_id = start_json.get("attempt_id")
+        questions = start_json.get("questions") or []
+        if not attempt_id:
+            raise RuntimeError("Start response does not include attempt_id")
+
+        # Send a tiny answer set keyed by question_no.
+        answers: Dict[str, Any] = {}
+        for question in questions[:2]:
+            q_no = question.get("question_no")
+            if q_no is not None:
+                answers[str(q_no)] = "A"
+
         finish = make_request(
             method="POST",
             url=f"{base}/exams/{args.exam_id}/finish",
             timeout=args.timeout,
             token=token,
             body={
-                "started_at": "2026-04-15T09:00:00Z",
-                "answers": {"1": "A", "2": "B"},
+                "attempt_id": int(attempt_id),
+                "answers": answers,
             },
         )
         print_result("POST /exams/{exam_id}/finish", finish)
