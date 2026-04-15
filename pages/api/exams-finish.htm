@@ -97,6 +97,7 @@ function onStart()
     $attempt->passed = $passed;
     $attempt->started_at = $startedAtValue;
     $attempt->finished_at = $finishedAtValue;
+    $attempt->questions = $results;
     $attempt->save();
 
     return Response::json([
