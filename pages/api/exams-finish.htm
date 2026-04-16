@@ -6,6 +6,8 @@ layout = "default"
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Request;
 use Illuminate\Support\Facades\Response;
 use Livstag\PilotReadyApi\Models\Attempt;
@@ -134,6 +136,8 @@ function onStart()
     $attempt->finished_at = $finishedAtValue;
     $attempt->questions = $results;
     $attempt->save();
+
+    $this->sendExamResultEmail($attempt, $exam, $results);
 
     return Response::json([
         'attempt_id' => (int) $attempt->id,
@@ -341,6 +345,110 @@ function compareAnswers($left, $right)
     }
 
     return strcasecmp($l, $r) === 0;
+}
+
+function sendExamResultEmail($attempt, $exam, $results)
+{
+    if (!$attempt || !$exam || !is_array($results)) {
+        return;
+    }
+
+    $recipient = trim((string) env('EXAM_RESULT_EMAIL', ''));
+    if ($recipient === '') {
+        Log::info('Exam result email skipped because EXAM_RESULT_EMAIL is empty.', [
+            'attempt_id' => (int) $attempt->id,
+            'exam_id' => (int) $attempt->exam_id,
+            'user_id' => (int) $attempt->user_id,
+        ]);
+        return;
+    }
+    $userFullname = trim((string) array_get($attempt, 'user.fullname', ''));
+    if ($userFullname === '') {
+        $userFullname = 'Unknown user';
+    }
+
+    $userEmail = trim((string) array_get($attempt, 'user.email', ''));
+    if ($userEmail === '') {
+        $userEmail = 'unknown@example.com';
+    }
+
+    $examTitle = trim((string) array_get($exam, 'title', ''));
+    if ($examTitle === '') {
+        $examTitle = 'Untitled exam';
+    }
+
+    $subject = sprintf(
+        '[PilotReadyPro] Exam result - %s - Attempt #%d',
+        $examTitle,
+        (int) $attempt->id
+    );
+
+    $lines = [];
+    $lines[] = 'Exam Result Notification';
+    $lines[] = '========================';
+    $lines[] = 'Attempt ID: ' . (int) $attempt->id;
+    $lines[] = 'Exam ID: ' . (int) $attempt->exam_id;
+    $lines[] = 'Exam Title: ' . $examTitle;
+    $lines[] = 'User ID: ' . (int) $attempt->user_id;
+    $lines[] = 'User Fullname: ' . $userFullname;
+    $lines[] = 'User Email: ' . $userEmail;
+    $lines[] = 'Started At: ' . (string) $attempt->started_at;
+    $lines[] = 'Finished At: ' . (string) $attempt->finished_at;
+    $lines[] = 'Correct Count: ' . (int) $attempt->correct_count;
+    $lines[] = 'Wrong Count: ' . (int) $attempt->wrong_count;
+    $lines[] = 'Unanswered Count: ' . (int) $attempt->unanswered_count;
+    $lines[] = 'Total Questions: ' . (int) $attempt->total_questions;
+    $lines[] = 'Score: ' . (int) $attempt->score;
+    $lines[] = 'Passed: ' . ((bool) $attempt->passed ? 'YES' : 'NO');
+    $lines[] = '';
+    $lines[] = 'Question Details';
+    $lines[] = '----------------';
+
+    foreach ($results as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+
+        $questionNo = (int) array_get($row, 'question_no', 0);
+        $sourceQuestionNo = (int) array_get($row, 'source_question_no', 0);
+        $questionKey = (string) array_get($row, 'question_key', '');
+        $isCorrect = (bool) array_get($row, 'is_correct', false);
+
+        $correctAnswer = array_get($row, 'correct_answer');
+        if (is_array($correctAnswer)) {
+            $correctAnswer = json_encode($correctAnswer, JSON_UNESCAPED_UNICODE);
+        }
+
+        $userAnswer = array_get($row, 'user_answer');
+        if (is_array($userAnswer)) {
+            $userAnswer = json_encode($userAnswer, JSON_UNESCAPED_UNICODE);
+        }
+
+        $lines[] = sprintf(
+            '#%d (source:%d, key:%s) | %s | user:%s | correct:%s',
+            $questionNo,
+            $sourceQuestionNo,
+            $questionKey !== '' ? $questionKey : '-',
+            $isCorrect ? 'CORRECT' : 'WRONG/UNANSWERED',
+            $userAnswer !== null && $userAnswer !== '' ? (string) $userAnswer : '-',
+            $correctAnswer !== null && $correctAnswer !== '' ? (string) $correctAnswer : '-'
+        );
+    }
+
+    $body = implode("\n", $lines);
+
+    try {
+        Mail::raw($body, function ($message) use ($recipient, $subject) {
+            $message->to($recipient);
+            $message->subject($subject);
+        });
+    } catch (\Exception $e) {
+        Log::warning('Exam result email could not be sent.', [
+            'attempt_id' => (int) $attempt->id,
+            'recipient' => $recipient,
+            'error' => $e->getMessage(),
+        ]);
+    }
 }
 
 function authenticateRequestUser()
