@@ -440,8 +440,8 @@ function renderExamResultHtml($attempt, $exam, $emailRows, $meta)
     $passed = (bool) $attempt->passed;
 
     $passedBadge = $passed
-        ? '<span style="display:inline-block;padding:6px 14px;border-radius:999px;background:#dcfce7;color:#166534;font-weight:700;border:1px solid #86efac;">GEÇTİ</span>'
-        : '<span style="display:inline-block;padding:6px 14px;border-radius:999px;background:#fee2e2;color:#991b1b;font-weight:700;border:1px solid #fca5a5;">KALDI</span>';
+        ? '<span style="display:inline-block;padding:8px 18px;border-radius:999px;background:#16a34a;color:#ffffff;font-weight:800;font-size:13px;letter-spacing:1px;text-transform:uppercase;box-shadow:0 2px 4px rgba(22,163,74,0.3);">&#10003; GEÇTİ</span>'
+        : '<span style="display:inline-block;padding:8px 18px;border-radius:999px;background:#dc2626;color:#ffffff;font-weight:800;font-size:13px;letter-spacing:1px;text-transform:uppercase;box-shadow:0 2px 4px rgba(220,38,38,0.3);">&#10007; KALDI</span>';
 
     $html = '';
     $html .= '<div style="font-family:Arial,Helvetica,sans-serif;background:#f3f4f6;padding:24px;color:#111827;">';
@@ -510,30 +510,30 @@ function renderExamResultHtml($attempt, $exam, $emailRows, $meta)
         $userAnswer = array_get($row, 'user_answer');
 
         if ($isUnanswered) {
-            $status = 'CEVAPSIZ';
-            $statusBg = '#f3f4f6';
-            $statusBorder = '#e5e7eb';
-            $statusColor = '#4b5563';
+            $statusLabel = '&#9679; CEVAPSIZ';
+            $statusBg = '#6b7280';
+            $statusColor = '#ffffff';
+            $statusShadow = 'rgba(107,114,128,0.3)';
         } elseif ($isCorrect) {
-            $status = 'DOĞRU';
-            $statusBg = '#dcfce7';
-            $statusBorder = '#86efac';
-            $statusColor = '#166534';
+            $statusLabel = '&#10003; DOĞRU';
+            $statusBg = '#16a34a';
+            $statusColor = '#ffffff';
+            $statusShadow = 'rgba(22,163,74,0.3)';
         } else {
-            $status = 'YANLIŞ';
-            $statusBg = '#fee2e2';
-            $statusBorder = '#fca5a5';
-            $statusColor = '#991b1b';
+            $statusLabel = '&#10007; YANLIŞ';
+            $statusBg = '#dc2626';
+            $statusColor = '#ffffff';
+            $statusShadow = 'rgba(220,38,38,0.3)';
         }
 
         $correctKey = $this->matchOptionKey($options, $correctAnswer);
         $userKey = $this->matchOptionKey($options, $userAnswer);
 
         $html .= '<div style="border:1px solid #e5e7eb;border-radius:10px;padding:14px 16px;margin-bottom:12px;background:#ffffff;">';
-        $html .= '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">';
-        $html .= '<div style="font-weight:700;color:#111827;">Soru #' . $questionNo . '</div>';
-        $html .= '<span style="display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;background:' . $statusBg . ';color:' . $statusColor . ';border:1px solid ' . $statusBorder . ';">' . $esc($status) . '</span>';
-        $html .= '</div>';
+        $html .= '<table style="width:100%;margin-bottom:10px;"><tr>';
+        $html .= '<td style="font-weight:700;color:#111827;font-size:15px;">Soru #' . $questionNo . '</td>';
+        $html .= '<td style="text-align:right;"><span style="display:inline-block;padding:6px 14px;border-radius:999px;font-size:12px;font-weight:800;letter-spacing:0.5px;background:' . $statusBg . ';color:' . $statusColor . ';box-shadow:0 2px 4px ' . $statusShadow . ';">' . $statusLabel . '</span></td>';
+        $html .= '</tr></table>';
 
         if ($questionText !== '') {
             $html .= '<div style="font-size:14px;color:#111827;margin-bottom:10px;white-space:pre-wrap;">' . $esc($questionText) . '</div>';
@@ -547,14 +547,14 @@ function renderExamResultHtml($attempt, $exam, $emailRows, $meta)
 
                 if ($isCorrectOpt) {
                     $bg = '#dcfce7';
-                    $border = '#86efac';
+                    $border = '#16a34a';
                     $color = '#166534';
-                    $suffix = ' <strong>(Doğru cevap)</strong>';
+                    $suffix = ' <span style="float:right;font-size:11px;font-weight:800;color:#166534;background:#bbf7d0;padding:2px 8px;border-radius:999px;">&#10003; DOĞRU CEVAP</span>';
                 } elseif ($isUserOpt) {
                     $bg = '#fee2e2';
-                    $border = '#fca5a5';
+                    $border = '#dc2626';
                     $color = '#991b1b';
-                    $suffix = ' <strong>(Kullanıcının cevabı)</strong>';
+                    $suffix = ' <span style="float:right;font-size:11px;font-weight:800;color:#991b1b;background:#fecaca;padding:2px 8px;border-radius:999px;">&#10007; KULLANICI CEVABI</span>';
                 } else {
                     $bg = '#f9fafb';
                     $border = '#e5e7eb';
@@ -562,16 +562,27 @@ function renderExamResultHtml($attempt, $exam, $emailRows, $meta)
                     $suffix = '';
                 }
 
-                $html .= '<div style="border:1px solid ' . $border . ';background:' . $bg . ';color:' . $color . ';border-radius:8px;padding:8px 10px;margin-bottom:6px;font-size:14px;">';
-                $html .= '<strong>' . $esc($key) . '.</strong> ' . $esc($value) . $suffix;
+                $html .= '<div style="border:2px solid ' . $border . ';background:' . $bg . ';color:' . $color . ';border-radius:8px;padding:10px 12px;margin-bottom:6px;font-size:14px;overflow:hidden;">';
+                $html .= '<strong style="font-size:15px;">' . $esc(strtoupper((string) $key)) . ')</strong> ' . $esc($value) . $suffix;
                 $html .= '</div>';
             }
             $html .= '</div>';
         }
 
-        $html .= '<table style="width:100%;border-collapse:collapse;font-size:13px;margin-top:6px;">';
-        $html .= '<tr><td style="padding:3px 0;color:#6b7280;width:140px;">Verilen Cevap</td><td style="padding:3px 0;">' . ($isUnanswered ? '<em style="color:#6b7280;">Cevaplanmadı</em>' : $esc($userAnswer)) . '</td></tr>';
-        $html .= '<tr><td style="padding:3px 0;color:#6b7280;">Doğru Cevap</td><td style="padding:3px 0;color:#166534;font-weight:600;">' . $esc($correctAnswer) . '</td></tr>';
+        $userAnswerDisplay = $this->normalizeAnswerDisplay($userAnswer);
+        $correctAnswerDisplay = $this->normalizeAnswerDisplay($correctAnswer);
+
+        $html .= '<table style="width:100%;border-collapse:collapse;font-size:13px;margin-top:10px;border-top:1px solid #e5e7eb;padding-top:8px;">';
+        $html .= '<tr><td style="padding:6px 0;color:#6b7280;width:140px;font-weight:600;">VERİLEN CEVAP</td><td style="padding:6px 0;">';
+        if ($isUnanswered) {
+            $html .= '<span style="display:inline-block;padding:3px 10px;border-radius:6px;background:#f3f4f6;color:#6b7280;font-weight:700;font-style:italic;">CEVAPLANMADI</span>';
+        } else {
+            $bgUser = $isCorrect ? '#dcfce7' : '#fee2e2';
+            $colorUser = $isCorrect ? '#166534' : '#991b1b';
+            $html .= '<span style="display:inline-block;padding:3px 10px;border-radius:6px;background:' . $bgUser . ';color:' . $colorUser . ';font-weight:800;">' . $esc($userAnswerDisplay) . '</span>';
+        }
+        $html .= '</td></tr>';
+        $html .= '<tr><td style="padding:6px 0;color:#6b7280;font-weight:600;">DOĞRU CEVAP</td><td style="padding:6px 0;"><span style="display:inline-block;padding:3px 10px;border-radius:6px;background:#dcfce7;color:#166534;font-weight:800;">' . $esc($correctAnswerDisplay) . '</span></td></tr>';
         $html .= '</table>';
 
         $html .= '</div>';
@@ -586,6 +597,24 @@ function renderExamResultHtml($attempt, $exam, $emailRows, $meta)
     $html .= '</div></div>';
 
     return $html;
+}
+
+function normalizeAnswerDisplay($value)
+{
+    if ($value === null || $value === '') {
+        return '-';
+    }
+    if (is_array($value)) {
+        $value = json_encode($value, JSON_UNESCAPED_UNICODE);
+    }
+    $s = trim((string) $value);
+    if ($s === '') {
+        return '-';
+    }
+    if (function_exists('mb_strtoupper')) {
+        return mb_strtoupper($s, 'UTF-8');
+    }
+    return strtoupper($s);
 }
 
 function extractQuestionText($primary, $fallback = [])
@@ -650,7 +679,19 @@ function normalizeOptionsArray($source)
             }
         }
 
-        foreach (['option_' . strtolower($letter), 'secenek_' . strtolower($letter), 'sik_' . strtolower($letter)] as $prefKey) {
+        $prefixes = [
+            'choice_' . strtolower($letter),
+            'choice_' . $letter,
+            'option_' . strtolower($letter),
+            'option_' . $letter,
+            'secenek_' . strtolower($letter),
+            'secenek_' . $letter,
+            'sik_' . strtolower($letter),
+            'sik_' . $letter,
+            'secenek' . strtolower($letter),
+            'choice' . strtolower($letter),
+        ];
+        foreach ($prefixes as $prefKey) {
             if (array_key_exists($prefKey, $source) && !is_array($source[$prefKey])) {
                 $v = trim((string) $source[$prefKey]);
                 if ($v !== '' && !isset($direct[$letter])) {
