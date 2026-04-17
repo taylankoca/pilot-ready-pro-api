@@ -66,6 +66,7 @@ function onStart()
     $pool = $this->extractQuestions($this->normalizeExamData($exam->data));
 
     $results = [];
+    $emailRows = [];
     $correctCount = 0;
     $wrongCount = 0;
     $unansweredCount = 0;
@@ -79,9 +80,11 @@ function onStart()
         $sourceQuestionNo = (int) array_get($question, 'source_question_no', 0);
         $questionKey = (string) array_get($question, 'question_key', array_get($question, 'key', array_get($question, 'id', (string) $questionNo)));
 
+        $poolRow = $this->findPoolQuestionRow($pool, $question);
+        $sourceQuestion = is_array($poolRow) ? $poolRow : $question;
+
         $correctAnswer = $this->resolveCorrectAnswer($question);
         if ($correctAnswer === null || $correctAnswer === '') {
-            $poolRow = $this->findPoolQuestionRow($pool, $question);
             if (is_array($poolRow)) {
                 $correctAnswer = $this->resolveCorrectAnswer($poolRow);
             }
@@ -89,7 +92,8 @@ function onStart()
 
         $userAnswer = $this->resolveUserAnswer($answers, $questionNo, $sourceQuestionNo, $questionKey);
 
-        if ($userAnswer === null || $userAnswer === '') {
+        $isUnanswered = ($userAnswer === null || $userAnswer === '');
+        if ($isUnanswered) {
             $unansweredCount++;
             $isCorrect = false;
         } else {
@@ -106,6 +110,16 @@ function onStart()
             'source_question_no' => $sourceQuestionNo,
             'question_key' => $questionKey,
             'is_correct' => $isCorrect,
+            'correct_answer' => $correctAnswer,
+            'user_answer' => $userAnswer,
+        ];
+
+        $emailRows[] = [
+            'question_no' => $questionNo,
+            'question_text' => $this->extractQuestionText($sourceQuestion, $question),
+            'options' => $this->extractOptions($sourceQuestion, $question),
+            'is_correct' => $isCorrect,
+            'is_unanswered' => $isUnanswered,
             'correct_answer' => $correctAnswer,
             'user_answer' => $userAnswer,
         ];
@@ -137,7 +151,7 @@ function onStart()
     $attempt->questions = $results;
     $attempt->save();
 
-    $this->sendExamResultEmail($attempt, $exam, $results);
+    $this->sendExamResultEmail($attempt, $exam, $emailRows);
 
     return Response::json([
         'attempt_id' => (int) $attempt->id,
@@ -347,9 +361,9 @@ function compareAnswers($left, $right)
     return strcasecmp($l, $r) === 0;
 }
 
-function sendExamResultEmail($attempt, $exam, $results)
+function sendExamResultEmail($attempt, $exam, $emailRows)
 {
-    if (!$attempt || !$exam || !is_array($results)) {
+    if (!$attempt || !$exam || !is_array($emailRows)) {
         return;
     }
 
@@ -362,85 +376,39 @@ function sendExamResultEmail($attempt, $exam, $results)
         ]);
         return;
     }
+
     $userFullname = trim((string) array_get($attempt, 'user.fullname', ''));
     if ($userFullname === '') {
-        $userFullname = 'Unknown user';
+        $userFullname = 'Bilinmeyen kullanıcı';
     }
 
     $userEmail = trim((string) array_get($attempt, 'user.email', ''));
     if ($userEmail === '') {
-        $userEmail = 'unknown@example.com';
+        $userEmail = '-';
     }
 
     $examTitle = trim((string) array_get($exam, 'title', ''));
     if ($examTitle === '') {
-        $examTitle = 'Untitled exam';
+        $examTitle = 'İsimsiz sınav';
     }
 
     $subject = sprintf(
-        '[PilotReadyPro] Exam result - %s - Attempt #%d',
+        '[PilotReadyPro] Sınav Sonucu - %s - Deneme #%d',
         $examTitle,
         (int) $attempt->id
     );
 
-    $lines = [];
-    $lines[] = 'Exam Result Notification';
-    $lines[] = '========================';
-    $lines[] = 'Attempt ID: ' . (int) $attempt->id;
-    $lines[] = 'Exam ID: ' . (int) $attempt->exam_id;
-    $lines[] = 'Exam Title: ' . $examTitle;
-    $lines[] = 'User ID: ' . (int) $attempt->user_id;
-    $lines[] = 'User Fullname: ' . $userFullname;
-    $lines[] = 'User Email: ' . $userEmail;
-    $lines[] = 'Started At: ' . (string) $attempt->started_at;
-    $lines[] = 'Finished At: ' . (string) $attempt->finished_at;
-    $lines[] = 'Correct Count: ' . (int) $attempt->correct_count;
-    $lines[] = 'Wrong Count: ' . (int) $attempt->wrong_count;
-    $lines[] = 'Unanswered Count: ' . (int) $attempt->unanswered_count;
-    $lines[] = 'Total Questions: ' . (int) $attempt->total_questions;
-    $lines[] = 'Score: ' . (int) $attempt->score;
-    $lines[] = 'Passed: ' . ((bool) $attempt->passed ? 'YES' : 'NO');
-    $lines[] = '';
-    $lines[] = 'Question Details';
-    $lines[] = '----------------';
-
-    foreach ($results as $row) {
-        if (!is_array($row)) {
-            continue;
-        }
-
-        $questionNo = (int) array_get($row, 'question_no', 0);
-        $sourceQuestionNo = (int) array_get($row, 'source_question_no', 0);
-        $questionKey = (string) array_get($row, 'question_key', '');
-        $isCorrect = (bool) array_get($row, 'is_correct', false);
-
-        $correctAnswer = array_get($row, 'correct_answer');
-        if (is_array($correctAnswer)) {
-            $correctAnswer = json_encode($correctAnswer, JSON_UNESCAPED_UNICODE);
-        }
-
-        $userAnswer = array_get($row, 'user_answer');
-        if (is_array($userAnswer)) {
-            $userAnswer = json_encode($userAnswer, JSON_UNESCAPED_UNICODE);
-        }
-
-        $lines[] = sprintf(
-            '#%d (source:%d, key:%s) | %s | user:%s | correct:%s',
-            $questionNo,
-            $sourceQuestionNo,
-            $questionKey !== '' ? $questionKey : '-',
-            $isCorrect ? 'CORRECT' : 'WRONG/UNANSWERED',
-            $userAnswer !== null && $userAnswer !== '' ? (string) $userAnswer : '-',
-            $correctAnswer !== null && $correctAnswer !== '' ? (string) $correctAnswer : '-'
-        );
-    }
-
-    $body = implode("\n", $lines);
+    $html = $this->renderExamResultHtml($attempt, $exam, $emailRows, [
+        'user_fullname' => $userFullname,
+        'user_email' => $userEmail,
+        'exam_title' => $examTitle,
+    ]);
 
     try {
-        Mail::raw($body, function ($message) use ($recipient, $subject) {
+        Mail::send([], [], function ($message) use ($recipient, $subject, $html) {
             $message->to($recipient);
             $message->subject($subject);
+            $message->setBody($html, 'text/html');
         });
     } catch (\Exception $e) {
         Log::warning('Exam result email could not be sent.', [
@@ -449,6 +417,330 @@ function sendExamResultEmail($attempt, $exam, $results)
             'error' => $e->getMessage(),
         ]);
     }
+}
+
+function renderExamResultHtml($attempt, $exam, $emailRows, $meta)
+{
+    $esc = function ($v) {
+        if (is_array($v) || is_object($v)) {
+            $v = json_encode($v, JSON_UNESCAPED_UNICODE);
+        }
+        return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
+    };
+
+    $examTitle = (string) array_get($meta, 'exam_title', '');
+    $userFullname = (string) array_get($meta, 'user_fullname', '');
+    $userEmail = (string) array_get($meta, 'user_email', '');
+
+    $correctCount = (int) $attempt->correct_count;
+    $wrongCount = (int) $attempt->wrong_count;
+    $unansweredCount = (int) $attempt->unanswered_count;
+    $totalQuestions = (int) $attempt->total_questions;
+    $score = (int) $attempt->score;
+    $passed = (bool) $attempt->passed;
+
+    $passedBadge = $passed
+        ? '<span style="display:inline-block;padding:6px 14px;border-radius:999px;background:#dcfce7;color:#166534;font-weight:700;border:1px solid #86efac;">GEÇTİ</span>'
+        : '<span style="display:inline-block;padding:6px 14px;border-radius:999px;background:#fee2e2;color:#991b1b;font-weight:700;border:1px solid #fca5a5;">KALDI</span>';
+
+    $html = '';
+    $html .= '<div style="font-family:Arial,Helvetica,sans-serif;background:#f3f4f6;padding:24px;color:#111827;">';
+    $html .= '<div style="max-width:760px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;">';
+
+    $html .= '<div style="padding:20px 24px;border-bottom:1px solid #e5e7eb;background:#1f2937;color:#f9fafb;">';
+    $html .= '<div style="font-size:12px;letter-spacing:2px;color:#9ca3af;text-transform:uppercase;">PilotReadyPro - Sınav Sonucu</div>';
+    $html .= '<div style="font-size:22px;font-weight:700;margin-top:4px;">' . $esc($examTitle) . '</div>';
+    $html .= '<div style="margin-top:4px;color:#d1d5db;font-size:13px;">Deneme #' . (int) $attempt->id . '</div>';
+    $html .= '</div>';
+
+    $html .= '<div style="padding:20px 24px;border-bottom:1px solid #e5e7eb;">';
+    $html .= '<table style="width:100%;border-collapse:collapse;font-size:14px;">';
+    $html .= '<tr><td style="padding:4px 0;color:#6b7280;width:140px;">Kullanıcı</td><td style="padding:4px 0;">' . $esc($userFullname) . '</td></tr>';
+    $html .= '<tr><td style="padding:4px 0;color:#6b7280;">E-posta</td><td style="padding:4px 0;">' . $esc($userEmail) . '</td></tr>';
+    $html .= '<tr><td style="padding:4px 0;color:#6b7280;">Başlangıç</td><td style="padding:4px 0;">' . $esc((string) $attempt->started_at) . '</td></tr>';
+    $html .= '<tr><td style="padding:4px 0;color:#6b7280;">Bitiş</td><td style="padding:4px 0;">' . $esc((string) $attempt->finished_at) . '</td></tr>';
+    $html .= '</table>';
+    $html .= '</div>';
+
+    $html .= '<div style="padding:20px 24px;border-bottom:1px solid #e5e7eb;">';
+    $html .= '<table style="width:100%;border-collapse:separate;border-spacing:8px 0;">';
+    $html .= '<tr>';
+    $html .= '<td style="background:#dcfce7;border:1px solid #86efac;border-radius:8px;padding:10px;text-align:center;">';
+    $html .= '<div style="font-size:12px;color:#166534;">Doğru</div>';
+    $html .= '<div style="font-size:22px;font-weight:700;color:#166534;">' . $correctCount . '</div>';
+    $html .= '</td>';
+    $html .= '<td style="background:#fee2e2;border:1px solid #fca5a5;border-radius:8px;padding:10px;text-align:center;">';
+    $html .= '<div style="font-size:12px;color:#991b1b;">Yanlış</div>';
+    $html .= '<div style="font-size:22px;font-weight:700;color:#991b1b;">' . $wrongCount . '</div>';
+    $html .= '</td>';
+    $html .= '<td style="background:#f3f4f6;border:1px solid #e5e7eb;border-radius:8px;padding:10px;text-align:center;">';
+    $html .= '<div style="font-size:12px;color:#4b5563;">Boş</div>';
+    $html .= '<div style="font-size:22px;font-weight:700;color:#4b5563;">' . $unansweredCount . '</div>';
+    $html .= '</td>';
+    $html .= '<td style="background:#e0f2fe;border:1px solid #7dd3fc;border-radius:8px;padding:10px;text-align:center;">';
+    $html .= '<div style="font-size:12px;color:#075985;">Toplam</div>';
+    $html .= '<div style="font-size:22px;font-weight:700;color:#075985;">' . $totalQuestions . '</div>';
+    $html .= '</td>';
+    $html .= '</tr>';
+    $html .= '</table>';
+    $html .= '<div style="margin-top:16px;display:flex;align-items:center;justify-content:space-between;">';
+    $html .= '<div style="font-size:14px;color:#6b7280;">Puan</div>';
+    $html .= '<div style="font-size:28px;font-weight:800;color:#111827;">' . $score . ' / 100</div>';
+    $html .= '</div>';
+    $html .= '<div style="margin-top:12px;">' . $passedBadge . '</div>';
+    $html .= '</div>';
+
+    $html .= '<div style="padding:20px 24px;">';
+    $html .= '<div style="font-size:16px;font-weight:700;margin-bottom:12px;">Soru Detayları</div>';
+
+    foreach ($emailRows as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+
+        $questionNo = (int) array_get($row, 'question_no', 0);
+        $questionText = (string) array_get($row, 'question_text', '');
+        $options = array_get($row, 'options', []);
+        if (!is_array($options)) {
+            $options = [];
+        }
+        $isCorrect = (bool) array_get($row, 'is_correct', false);
+        $isUnanswered = (bool) array_get($row, 'is_unanswered', false);
+        $correctAnswer = array_get($row, 'correct_answer');
+        $userAnswer = array_get($row, 'user_answer');
+
+        if ($isUnanswered) {
+            $status = 'CEVAPSIZ';
+            $statusBg = '#f3f4f6';
+            $statusBorder = '#e5e7eb';
+            $statusColor = '#4b5563';
+        } elseif ($isCorrect) {
+            $status = 'DOĞRU';
+            $statusBg = '#dcfce7';
+            $statusBorder = '#86efac';
+            $statusColor = '#166534';
+        } else {
+            $status = 'YANLIŞ';
+            $statusBg = '#fee2e2';
+            $statusBorder = '#fca5a5';
+            $statusColor = '#991b1b';
+        }
+
+        $correctKey = $this->matchOptionKey($options, $correctAnswer);
+        $userKey = $this->matchOptionKey($options, $userAnswer);
+
+        $html .= '<div style="border:1px solid #e5e7eb;border-radius:10px;padding:14px 16px;margin-bottom:12px;background:#ffffff;">';
+        $html .= '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">';
+        $html .= '<div style="font-weight:700;color:#111827;">Soru #' . $questionNo . '</div>';
+        $html .= '<span style="display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;background:' . $statusBg . ';color:' . $statusColor . ';border:1px solid ' . $statusBorder . ';">' . $esc($status) . '</span>';
+        $html .= '</div>';
+
+        if ($questionText !== '') {
+            $html .= '<div style="font-size:14px;color:#111827;margin-bottom:10px;white-space:pre-wrap;">' . $esc($questionText) . '</div>';
+        }
+
+        if (!empty($options)) {
+            $html .= '<div style="margin-bottom:8px;">';
+            foreach ($options as $key => $value) {
+                $isCorrectOpt = ($correctKey !== null && (string) $key === (string) $correctKey);
+                $isUserOpt = ($userKey !== null && (string) $key === (string) $userKey);
+
+                if ($isCorrectOpt) {
+                    $bg = '#dcfce7';
+                    $border = '#86efac';
+                    $color = '#166534';
+                    $suffix = ' <strong>(Doğru cevap)</strong>';
+                } elseif ($isUserOpt) {
+                    $bg = '#fee2e2';
+                    $border = '#fca5a5';
+                    $color = '#991b1b';
+                    $suffix = ' <strong>(Kullanıcının cevabı)</strong>';
+                } else {
+                    $bg = '#f9fafb';
+                    $border = '#e5e7eb';
+                    $color = '#374151';
+                    $suffix = '';
+                }
+
+                $html .= '<div style="border:1px solid ' . $border . ';background:' . $bg . ';color:' . $color . ';border-radius:8px;padding:8px 10px;margin-bottom:6px;font-size:14px;">';
+                $html .= '<strong>' . $esc($key) . '.</strong> ' . $esc($value) . $suffix;
+                $html .= '</div>';
+            }
+            $html .= '</div>';
+        }
+
+        $html .= '<table style="width:100%;border-collapse:collapse;font-size:13px;margin-top:6px;">';
+        $html .= '<tr><td style="padding:3px 0;color:#6b7280;width:140px;">Verilen Cevap</td><td style="padding:3px 0;">' . ($isUnanswered ? '<em style="color:#6b7280;">Cevaplanmadı</em>' : $esc($userAnswer)) . '</td></tr>';
+        $html .= '<tr><td style="padding:3px 0;color:#6b7280;">Doğru Cevap</td><td style="padding:3px 0;color:#166534;font-weight:600;">' . $esc($correctAnswer) . '</td></tr>';
+        $html .= '</table>';
+
+        $html .= '</div>';
+    }
+
+    $html .= '</div>';
+
+    $html .= '<div style="padding:14px 24px;background:#f9fafb;border-top:1px solid #e5e7eb;color:#6b7280;font-size:12px;">';
+    $html .= 'Bu e-posta PilotReadyPro tarafından otomatik olarak oluşturulmuştur. Deneme ID: ' . (int) $attempt->id . ' | Sınav ID: ' . (int) $attempt->exam_id;
+    $html .= '</div>';
+
+    $html .= '</div></div>';
+
+    return $html;
+}
+
+function extractQuestionText($primary, $fallback = [])
+{
+    $keys = ['question_text', 'question', 'text', 'soru', 'body', 'prompt', 'title', 'metin', 'icerik', 'content'];
+
+    foreach ([$primary, $fallback] as $source) {
+        if (!is_array($source)) {
+            continue;
+        }
+        foreach ($keys as $k) {
+            if (array_key_exists($k, $source)) {
+                $val = $source[$k];
+                if (is_array($val)) {
+                    continue;
+                }
+                $val = trim((string) $val);
+                if ($val !== '') {
+                    return $val;
+                }
+            }
+        }
+    }
+
+    return '';
+}
+
+function extractOptions($primary, $fallback = [])
+{
+    foreach ([$primary, $fallback] as $source) {
+        if (!is_array($source)) {
+            continue;
+        }
+
+        $result = $this->normalizeOptionsArray($source);
+        if (!empty($result)) {
+            return $result;
+        }
+    }
+
+    return [];
+}
+
+function normalizeOptionsArray($source)
+{
+    foreach (['options', 'choices', 'secenekler', 'cevaplar', 'answers', 'siklar'] as $k) {
+        if (isset($source[$k]) && is_array($source[$k])) {
+            return $this->mapOptionsList($source[$k]);
+        }
+    }
+
+    $letters = ['A', 'B', 'C', 'D', 'E', 'F'];
+    $direct = [];
+    foreach ($letters as $letter) {
+        foreach ([$letter, strtolower($letter)] as $variant) {
+            if (array_key_exists($variant, $source) && !is_array($source[$variant])) {
+                $v = trim((string) $source[$variant]);
+                if ($v !== '') {
+                    $direct[$letter] = $v;
+                    break;
+                }
+            }
+        }
+
+        foreach (['option_' . strtolower($letter), 'secenek_' . strtolower($letter), 'sik_' . strtolower($letter)] as $prefKey) {
+            if (array_key_exists($prefKey, $source) && !is_array($source[$prefKey])) {
+                $v = trim((string) $source[$prefKey]);
+                if ($v !== '' && !isset($direct[$letter])) {
+                    $direct[$letter] = $v;
+                }
+            }
+        }
+    }
+
+    return $direct;
+}
+
+function mapOptionsList($list)
+{
+    if (!is_array($list) || $list === []) {
+        return [];
+    }
+
+    $result = [];
+    $letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+    $i = 0;
+
+    $isAssoc = (array_keys($list) !== range(0, count($list) - 1));
+
+    if ($isAssoc) {
+        foreach ($list as $key => $value) {
+            if (is_array($value)) {
+                $text = trim((string) array_get($value, 'text', array_get($value, 'label', array_get($value, 'value', ''))));
+            } else {
+                $text = trim((string) $value);
+            }
+            if ($text === '') {
+                continue;
+            }
+            $result[(string) $key] = $text;
+        }
+        return $result;
+    }
+
+    foreach ($list as $item) {
+        if (is_array($item)) {
+            $key = (string) array_get($item, 'key', array_get($item, 'id', array_get($item, 'label', '')));
+            $text = trim((string) array_get($item, 'text', array_get($item, 'value', array_get($item, 'label', ''))));
+            if ($key === '') {
+                $key = $letters[$i] ?? ('O' . ($i + 1));
+            }
+        } else {
+            $key = $letters[$i] ?? ('O' . ($i + 1));
+            $text = trim((string) $item);
+        }
+
+        if ($text === '') {
+            $i++;
+            continue;
+        }
+
+        $result[$key] = $text;
+        $i++;
+    }
+
+    return $result;
+}
+
+function matchOptionKey($options, $answer)
+{
+    if (!is_array($options) || $options === [] || $answer === null || $answer === '') {
+        return null;
+    }
+
+    $needle = is_array($answer) ? json_encode($answer, JSON_UNESCAPED_UNICODE) : (string) $answer;
+    $needleTrim = trim($needle);
+
+    foreach ($options as $key => $value) {
+        if ((string) $key === $needleTrim) {
+            return $key;
+        }
+    }
+    foreach ($options as $key => $value) {
+        if (strcasecmp((string) $key, $needleTrim) === 0) {
+            return $key;
+        }
+    }
+
+    foreach ($options as $key => $value) {
+        if (strcasecmp(trim((string) $value), $needleTrim) === 0) {
+            return $key;
+        }
+    }
+
+    return null;
 }
 
 function authenticateRequestUser()
