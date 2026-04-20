@@ -367,24 +367,24 @@ function sendExamResultEmail($attempt, $exam, $emailRows)
         return;
     }
 
-    $recipient = trim((string) env('EXAM_RESULT_EMAIL', ''));
-    if ($recipient === '') {
-        Log::info('Exam result email skipped because EXAM_RESULT_EMAIL is empty.', [
-            'attempt_id' => (int) $attempt->id,
-            'exam_id' => (int) $attempt->exam_id,
-            'user_id' => (int) $attempt->user_id,
-        ]);
-        return;
-    }
+    $adminRecipients = $this->parseEmailList((string) env('EXAM_RESULT_EMAIL', ''));
 
     $userFullname = trim((string) array_get($attempt, 'user.fullname', ''));
     if ($userFullname === '') {
         $userFullname = 'Bilinmeyen kullanıcı';
     }
 
-    $userEmail = trim((string) array_get($attempt, 'user.email', ''));
-    if ($userEmail === '') {
-        $userEmail = '-';
+    $userEmailRaw = trim((string) array_get($attempt, 'user.email', ''));
+    $userEmail = $userEmailRaw !== '' ? $userEmailRaw : '-';
+    $userEmailValid = ($userEmailRaw !== '' && filter_var($userEmailRaw, FILTER_VALIDATE_EMAIL));
+
+    if (empty($adminRecipients) && !$userEmailValid) {
+        Log::info('Exam result email skipped because no recipients are available.', [
+            'attempt_id' => (int) $attempt->id,
+            'exam_id' => (int) $attempt->exam_id,
+            'user_id' => (int) $attempt->user_id,
+        ]);
+        return;
     }
 
     $examTitle = trim((string) array_get($exam, 'title', ''));
@@ -405,18 +405,51 @@ function sendExamResultEmail($attempt, $exam, $emailRows)
     ]);
 
     try {
-        Mail::send([], [], function ($message) use ($recipient, $subject, $html) {
-            $message->to($recipient);
+        Mail::send([], [], function ($message) use ($adminRecipients, $userEmailRaw, $userFullname, $userEmailValid, $subject, $html) {
+            if (!empty($adminRecipients)) {
+                $message->to($adminRecipients);
+                if ($userEmailValid) {
+                    $message->cc($userEmailRaw, $userFullname);
+                }
+            } elseif ($userEmailValid) {
+                $message->to($userEmailRaw, $userFullname);
+            }
+
             $message->subject($subject);
             $message->setBody($html, 'text/html');
         });
     } catch (\Exception $e) {
         Log::warning('Exam result email could not be sent.', [
             'attempt_id' => (int) $attempt->id,
-            'recipient' => $recipient,
+            'admins' => $adminRecipients,
+            'user_email' => $userEmailRaw,
             'error' => $e->getMessage(),
         ]);
     }
+}
+
+function parseEmailList($raw)
+{
+    $raw = trim((string) $raw);
+    if ($raw === '') {
+        return [];
+    }
+
+    $parts = preg_split('/[\s,;]+/', $raw);
+    $emails = [];
+
+    foreach ($parts as $part) {
+        $candidate = trim((string) $part);
+        if ($candidate === '') {
+            continue;
+        }
+        if (!filter_var($candidate, FILTER_VALIDATE_EMAIL)) {
+            continue;
+        }
+        $emails[strtolower($candidate)] = $candidate;
+    }
+
+    return array_values($emails);
 }
 
 function renderExamResultHtml($attempt, $exam, $emailRows, $meta)
